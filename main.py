@@ -8,6 +8,8 @@ from PySide6.QtCore import QUrl, QStandardPaths, QCoreApplication, Qt
 from PySide6.QtQuick import QQuickWindow  # register concrete QML window binding
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtWidgets import QApplication, QMessageBox
+import appearance
+import native
 from library import Library
 from bridge import Bridge
 
@@ -31,6 +33,7 @@ def main():
     parser.add_argument('--smoke',type=Path,help='Run isolated UI checks using a fresh test directory')
     args=parser.parse_args()
     configure_picker()
+    QQuickWindow.setDefaultAlphaBuffer(True)
     app=QApplication([sys.argv[0]])
     # The stored application name keeps existing profile directories reachable;
     # only user-facing branding says Optime.
@@ -38,15 +41,26 @@ def main():
     app.setDesktopFileName("LlmUi")
     if args.smoke:
         args.smoke.mkdir(mode=0o700,parents=True,exist_ok=False)
+        import models
+        models.SWIFT=args.smoke/"absent-swift.gguf"
+        models.ORIGINAL=args.smoke/"absent-original.gguf"
     directory = args.smoke or args.library or Path(QStandardPaths.writableLocation(QStandardPaths.AppDataLocation))
     try:
         lib=Library(directory)
     except Exception as exc:
         QMessageBox.critical(None,'Cannot open Optime library',f"{directory}\n{exc}\nCheck permissions and close other instances.")
         return 1
-    bridge=Bridge(lib,directory/'themes')
+    app.setFont(appearance.preferred_font())
+    glass=native.installed()
+    bridge=Bridge(lib,directory/'themes',glass.tokens if glass else None)
+    if args.smoke:
+        import contextfiles
+        bridge.context=contextfiles.ContextFiles(directory,home=directory)
+        bridge.context.data=dict(roots=[],instructions=[])
     app.installEventFilter(bridge)
     engine=QQmlApplicationEngine()
+    if glass:
+        engine.addImageProvider("kvantum",glass)
     engine.rootContext().setContextProperty('api',bridge)
     engine.rootContext().setContextProperty('control',bridge.runtime)
     engine.load(QUrl.fromLocalFile(str(Path(__file__).resolve().parent/'qml/Main.qml')))

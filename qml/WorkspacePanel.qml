@@ -54,7 +54,7 @@ Sheet {
                 Layout.preferredHeight: Math.max(Math.round(40*win.zoom),Math.min(Math.round(160*win.zoom),page.instructions.length*40*win.zoom))
                 clip: true; model: page.instructions
                 ScrollBar.vertical: ScrollBar {}
-                Caption { visible: !count; text: "No startup files configured"; color: win.t.muted }
+                Caption { visible: !page.instructions.length; text: "No startup files configured"; color: win.t.muted }
                 delegate: RowLayout {
                     required property var modelData
                     required property int index
@@ -103,7 +103,7 @@ Sheet {
                 Layout.preferredHeight: Math.max(Math.round(40*win.zoom),Math.min(Math.round(160*win.zoom),page.roots.length*40*win.zoom))
                 clip: true; model: page.roots
                 ScrollBar.vertical: ScrollBar {}
-                Caption { visible: !count; text: "No workspace roots configured"; color: win.t.muted }
+                Caption { visible: !page.roots.length; text: "No workspace roots configured"; color: win.t.muted }
                 delegate: RowLayout {
                     required property var modelData
                     required property int index

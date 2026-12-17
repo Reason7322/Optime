@@ -3,6 +3,7 @@ import QtQuick.Controls.Basic
 Button {
     id: b
     property string hint: ""
+    property bool rowHovered: hovered
     property bool selected: false
     property bool primary: false
     property color ink: primary ? win.t.onAccent : win.t.text
@@ -23,10 +24,14 @@ Button {
     background: Rectangle {
         radius: b.rounding
         color: b.down ? win.t.active : b.primary && b.enabled ? win.t.accent :
-               b.hovered ? win.t.hover : b.selected ? win.t.selected : "transparent"
-        border.width: b.visualFocus ? 2 : 0
+               b.selected ? win.t.selected : b.rowHovered ? win.t.hover : "transparent"
+        Image {
+            anchors.fill: parent
+            source: win.s.glass && (b.primary || b.selected) ? "image://kvantum/button" : ""
+            sourceSize: Qt.size(Math.max(1,width),Math.max(1,height))
+        }
+        border.width: b.visualFocus ? 2 : win.s.glass && b.selected ? 1 : 0
         border.color: win.t.accent
-        Behavior on color { ColorAnimation { duration: 85 } }
     }
     ToolTip.visible: hovered && !!hint
     ToolTip.delay: 550

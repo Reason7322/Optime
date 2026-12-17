@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls.Basic
 ScrollView {
     id: view
+    implicitWidth: 200*win.zoom
     property alias text: editor.text
     property alias placeholder: editor.placeholderText
     property alias editor: editor

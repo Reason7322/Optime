@@ -2,14 +2,14 @@
 import html
 import json
 import re
-from PySide6.QtGui import QTextDocument, QFont
+from PySide6.QtGui import QTextDocument, QFont, QFontDatabase, QFontInfo
 
 DARK = dict(bg='#19191b', sidebar='#161618', surface='#303033', menu='#262628',
             dialog='#252527', text='#f3f3f4', muted='#b0b0b6', border='#414145',
             hover='#29292c', selected='#343438', active='#46464b', disabled='#787881',
             bubble='#303034', code='#101012', accent='#85b6ff', onAccent='#102140',
             danger='#ff9898', keyword='#c8a4ff', string='#94dabc', number='#ffbd85',
-            font='Sans Serif', mono='Monospace', size=15, radius=10, padding=12, gap=6, line=1)
+            font='monospace', mono='monospace', size=15, radius=10, padding=12, gap=6, line=1)
 LIGHT = DARK | dict(bg='#ffffff',sidebar='#f7f7f8',surface='#f3f3f5',menu='#ffffff',
                     dialog='#ffffff',text='#19191b',muted='#595961',border='#dcdce1',
                     hover='#ececf0',selected='#e4e4eb',active='#d5d5df',disabled='#83838c',
@@ -17,16 +17,29 @@ LIGHT = DARK | dict(bg='#ffffff',sidebar='#f7f7f8',surface='#f3f3f5',menu='#ffff
                     danger='#ab2632',keyword='#703bb4',string='#116646',number='#943b0d')
 
 
-def themes(directory):
+FAMILIES = ("Fira Code","Fira Mono","Menlo","Consolas","DejaVu Sans Mono","monospace")
+
+
+def preferred_font():
+    available=set(QFontDatabase.families())
+    names=[name for name in FAMILIES if name in available] or ['monospace']
+    font=QFont(names)
+    font.setStyleHint(QFont.Monospace)
+    return font
+
+
+def themes(directory,glass=None):
     directory.mkdir(mode=0o700,parents=True,exist_ok=True)
-    result = {'Dark': DARK, 'Light': LIGHT}
+    font=QFontInfo(preferred_font()).family()
+    result = {name:base | dict(font=font,mono=font) for name,base in [('Dark',DARK),('Light',LIGHT)]}
+    result['LiquidGlass']=result['Dark'] | (glass or {})
     errors = []
     for path in sorted(directory.glob('*.json')):
         try:
             if path.is_symlink() or not path.is_file() or path.stat().st_size>65536 or path.stem in result:
                 raise ValueError("Choose a distinct name and a regular file under 64 KiB")
             values = json.loads(path.read_text())
-            base = {'Dark': DARK,'Light': LIGHT}[values.pop('base','Dark')]
+            base = {k:result[k] for k in ('Dark','Light')}[values.pop('base','Dark')]
             for k,v in values.items():
                 if k not in base:
                     raise ValueError(f"Unknown key {k}")

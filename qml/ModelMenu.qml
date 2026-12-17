@@ -46,6 +46,7 @@ Popup {
             ScrollBar.vertical: ScrollBar {}
             delegate: Btn {
                 required property var modelData
+                required property int index
                 objectName: "modelOpt"+index
                 width: ListView.view.width
                 alignLeft: true

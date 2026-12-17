@@ -64,11 +64,12 @@ Rectangle {
                 HoverHandler { id: over }
                 Btn {
                     id: action
+                    rowHovered: over.hovered
                     objectName: row.d.kind+row.d.id
                     width: parent.width
                     alignLeft: true
                     leftPadding: win.t.padding+row.indent
-                    rightPadding: dots.visible ? dots.width+4 : win.t.padding
+                    rightPadding: dots.width+4
                     selected: row.project ? win.s.pid===row.d.id && !win.s.cid : row.chat && win.s.cid===row.d.id
                     enabled: row.d.kind!=="label"
                     typeSize: win.t.size-1*win.zoom

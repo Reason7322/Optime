@@ -37,9 +37,14 @@ Sheet {
                 spacing: win.t.gap
                 Repeater {
                     model: win.s.themes
-                    Btn { required property string modelData; text: modelData; selected: win.s.cfg.theme===text; onClicked: api.act("theme",{value:text}) }
+                    Btn { required property string modelData; objectName: "theme"+modelData; text: modelData; selected: win.s.cfg.theme===text; onClicked: api.act("theme",{value:text}) }
                 }
                 Btn { text: "↻ Reload"; onClicked: api.act("theme",{value:win.s.cfg.theme}) }
+            }
+            Caption {
+                Layout.fillWidth: true; wrapMode: Text.Wrap
+                visible: win.s.cfg.theme==="LiquidGlass" && !win.s.glassAvailable
+                text: "LiquidGlass is unavailable. Using Dark until the Kvantum theme is available."
             }
             Caption { text: "Memory"; color: win.t.muted }
             Btn { objectName: "memory"; text: "Manage what Optime remembers"; selected: true; onClicked: win.memories.open() }

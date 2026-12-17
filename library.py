@@ -72,6 +72,10 @@ class Library(ArchiveWriter):
             self.validate(self.db)
             if self.one("pragma user_version")[0]==1:
                 self.db.executescript("BEGIN;"+memory.SCHEMA+"COMMIT;")
+            self.run("""CREATE TABLE IF NOT EXISTS sources(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                project INTEGER NOT NULL REFERENCES projects ON DELETE CASCADE,
+                name TEXT NOT NULL, size INTEGER NOT NULL, body TEXT NOT NULL)""")
             self.memory=memory.Memory(self)
             self.run("pragma journal_mode=WAL")
             self.run("pragma synchronous=FULL")
@@ -153,6 +157,56 @@ class Library(ArchiveWriter):
                 self.run("update chats set title=? where id=?", (value.strip(), item))
             else:
                 raise ValueError("Enter a title")
+
+    def delete_chat(self,cid):
+        with self.db:
+            self.one("select id from chats where id=?",cid)
+            # pending jobs, extras and summaries cascade from messages.
+            self.run("delete from messages where chat=?",(cid,))
+            self.run("delete from chats where id=?",(cid,))
+
+    def sources(self,pid):
+        return self.rows("select id,name,size from sources where project=? order by id desc",pid)
+
+    def add_sources(self,pid,paths):
+        files=attachments.read_files(paths)
+        if not files or any(not f['text'].strip() for f in files):
+            raise ValueError("Choose non-empty text files")
+        with self.db:
+            count,size=self.one("select count(*),coalesce(sum(size),0) from sources where project=?",pid)
+            if count+len(files)>100 or size+sum(f['size'] for f in files)>16*attachments.MAX_FILE:
+                raise ValueError("Project limit reached · 100 sources or 16 MiB")
+            self.db.executemany("insert into sources(project,name,size,body) values(?,?,?,?)",
+                                [(pid,f['name'],f['size'],f['text']) for f in files])
+
+    def remove_source(self,pid,sid):
+        with self.db:
+            if not self.run("delete from sources where project=? and id=?",(pid,sid)).rowcount:
+                raise ValueError("Source no longer exists in this project")
+
+    def excerpts(self,pid,query):
+        """One matched passage per document, up to three passages per turn."""
+        if not pid:
+            return []
+        ignore=set("the this that and for with what which when where how are can you from about please tell have does source sources project document file".split())
+        terms=list(dict.fromkeys(t for t in re.findall(r'[^\W_]+',query.casefold())
+                                 if len(t)>=3 and t not in ignore))[:12]
+        if not terms:
+            return []
+        ranked=[]
+        for name,body in self.run("select name,body from sources where project=? order by id desc",(pid,)):
+            title=sum(t in name.casefold() for t in terms)
+            best=0
+            for i in range(0,len(body),1100):
+                passage=body[i:i+1400]
+                lower=passage.casefold()
+                score=title*2+sum(t in lower for t in terms)
+                if score>best:
+                    best,excerpt=score,passage
+            if best:
+                ranked.append((best,dict(name=name,text=excerpt)))
+        ranked.sort(key=lambda pair:-pair[0])
+        return [r for _,r in ranked[:3]]
 
     def chats(self, pid=0, limit=10, query=""):
         fields = "select id,title,project,source,datetime(activity,'unixepoch','localtime') as date from chats "
@@ -257,8 +311,8 @@ class Library(ArchiveWriter):
                 if branch:
                     origin=self.one("select * from messages where chat=? and id=?",cid,branch)
                     if origin['role']=='user':
-                        extra=self.run("select files from extras where mid=?",(branch,)).fetchone()
-                        files=json.loads(extra[0]) if extra else []
+                        stored=self.run("select files from extras where mid=?",(branch,)).fetchone()
+                        files=json.loads(stored[0]) if stored else []
                         if not body.strip() and not files:
                             raise ValueError("Enter a message")
                     elif body or files:
@@ -284,6 +338,13 @@ class Library(ArchiveWriter):
                 raise ValueError("Enter a message")
             query=self.one("select body from messages where chat=? and role='user' order by id desc limit 1",cid)[0]
             messages,prompt,summary=self.effective(cid,pid,query,extra)
+            sources=self.excerpts(pid,query)
+            if sources:
+                # Request-only references never enter history, search or memory jobs.
+                turn=messages[-1]
+                if turn['role']!='user':
+                    raise ValueError("No current user turn for project references")
+                turn['content']=attachments.augment(turn['content'],sources)
             payload=dict(model=cfg['model'],stream=True,messages=messages)
             if extra and extra.get('tools'):
                 payload['tools']=extra['tools']
@@ -297,7 +358,7 @@ class Library(ArchiveWriter):
                 payload['chat_template_kwargs']={'enable_thinking':False}
             elif effort:
                 payload['chat_template_kwargs']={'reasoning_effort':effort}
-            snapshot=json.dumps(dict(cfg,prompt=prompt,project=pid,summary=summary),ensure_ascii=False)
+            snapshot=json.dumps(dict(cfg,prompt=prompt,project=pid,summary=summary,sources=sources),ensure_ascii=False)
             mid=self.run("""insert into messages(chat,role,body,reasoning,status,stamp,request)
                 values(?,'assistant','','','streaming',datetime('now'),?)""",(cid,snapshot)).lastrowid
         return cid,mid,payload
@@ -366,6 +427,8 @@ class Library(ArchiveWriter):
                 tables=('projects','chats','messages','settings')
                 if src.execute("pragma user_version").fetchone()[0]==2:
                     tables+=memory.TABLES
+                    if src.execute("select 1 from sqlite_master where type='table' and name='sources'").fetchone():
+                        tables+=('sources',)
                 for table in tables:
                     if src.execute("select sql from sqlite_master where name=?", (table,)).fetchone() != (
                             self.one("select sql from sqlite_master where name=?", table)[0],):

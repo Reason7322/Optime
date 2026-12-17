@@ -9,6 +9,19 @@ MAX_FILE = 1024 * 1024
 MAX_TOTAL = 2 * MAX_FILE
 
 
+def open_regular(path):
+    # Pin every parent so a directory swap cannot redirect an approved path.
+    parent = os.open('/', os.O_PATH | os.O_DIRECTORY)
+    try:
+        for part in path.parts[1:-1]:
+            child = os.open(part, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+            os.close(parent)
+            parent = child
+        return os.open(path.name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=parent)
+    finally:
+        os.close(parent)
+
+
 def read_files(paths, existing=()):
     if len(paths) + len(existing) > 10:
         raise ValueError("Up to 10 files per message")
@@ -16,11 +29,11 @@ def read_files(paths, existing=()):
     total = sum(f['size'] for f in files)
     for value in paths:
         path = Path(value)
-        if (not path.is_absolute() or path.resolve(strict=True) != path or
+        if (path.anchor != "/" or len(path.parts)<2 or ".." in path.parts or path.resolve(strict=True) != path or
                 path.parts[1] in ('dev','sys','proc') or path.name.startswith('.') or
                 not path.name.isprintable() or path.suffix[1:].lower() not in TYPES):
             raise ValueError("Select a regular local text or source file without symbolic links")
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        fd = open_regular(path)
         with os.fdopen(fd,'rb') as file:
             info = os.fstat(fd)
             if not stat.S_ISREG(info.st_mode):
@@ -31,7 +44,11 @@ def read_files(paths, existing=()):
             raise ValueError("Limit 1 MiB per file, 2 MiB per message. Nothing was truncated.")
         if b'\x00' in raw:
             raise ValueError("Binary files are unsupported")
-        files.append(dict(name=path.name,size=len(raw),text=raw.decode('utf-8')))
+        try:
+            text = raw.decode('utf-8')
+        except UnicodeDecodeError:
+            raise ValueError("Choose UTF-8 text files") from None
+        files.append(dict(name=path.name,size=len(raw),text=text))
     return files
 
 

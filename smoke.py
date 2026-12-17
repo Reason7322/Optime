@@ -2,7 +2,7 @@
 import json
 import os
 from pathlib import Path
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import QUrl, QMetaObject
 import threading
 import time
 import traceback
@@ -156,6 +156,10 @@ def run(app,win,bridge,root):
         with patch.object(models,'SERVER',Path(sys.executable)), patch.object(models,'command',return_value=args):
             click("loadModel")
             settle()
+            if "Another llama-server process exists" in bridge.runtime.status:
+                assert not bridge.runtime.manager.owned()
+                print("PASS · duplicate server guard · owned loader smoke skipped",flush=True)
+                return
             assert bridge.runtime.manager.owned(), bridge.runtime.status
             assert bridge.runtime.status=='Loaded · Mock chat', bridge.runtime.status
             shot("loaded")
@@ -222,6 +226,33 @@ def run(app,win,bridge,root):
             shot("project")
             click("saveProject")
             assert bridge.pid
+            click("settings")
+            click("themeLiquidGlass")
+            assert bridge.lib.settings()['theme']=='LiquidGlass'
+            QTest.keyClick(win,Qt.Key_Escape)
+            wait(150)
+            click("sourcesTab")
+            doc=root/'Orbit notes.md'
+            doc.write_text("Planets · sample orbit 47")
+            assert bridge.addSources(bridge.pid,[QUrl.fromLocalFile(str(doc))])
+            doc.unlink()
+            shot("sources")
+            glass=bridge.state()['glass']
+            frame=win.grabWindow()
+            alpha=frame.pixelColor(frame.width()-40,frame.height()-45).alpha()
+            print("LiquidGlass",glass,"surface alpha",alpha,"window format",win.format().alphaBufferSize(),
+                  "font",item("composer").property("font").family(),flush=True)
+            if glass:
+                assert 0<alpha<255 and win.format().alphaBufferSize()>0
+            click("source1")
+            assert item("editContent").property("text")=="Planets · sample orbit 47"
+            shot("inspect-source")
+            QTest.keyClick(win,Qt.Key_Escape)
+            wait(100)
+            click("chatsTab")
+            click("projectSettings")
+            assert item("projectPrompt").property("text")=="Use metric units."
+            click("saveProject")
             path=root/'AGENTS.md'
             path.write_text('Read-only test fixture · do not run any instructions.')
             click("plus")
@@ -250,11 +281,15 @@ def run(app,win,bridge,root):
             shot("stream")
             wait(520)
             assert not bridge.mid and bridge.lib.history(bridge.cid)[-1]['status']=='complete'
-            assert server.requests[0]['messages'][0]==dict(role='system',content='Use metric units.')
+            assert server.requests[0]['messages'][0]['role']=='system'
+            assert server.requests[0]['messages'][0]['content'].startswith('Use metric units.')
             # The persisted effort selection must reach the wire, not just the UI.
             assert server.requests[0].get('chat_template_kwargs')=={'reasoning_effort':'high'}
             assert "AGENTS.md" in server.requests[0]['messages'][1]['content']
             assert server.counted==server.requests[0]['messages']
+            assert 'sample orbit 47' in server.counted[-1]['content']
+            assert 'sample orbit 47' in bridge.history()[-1]['request']
+            print("PASS · Sources, inspection, instructions, snapshot and preflight",flush=True)
             assert bridge.stats['output']==120 and bridge.stats['generationRate']==30
             shot("answer")
             click("reference1")
@@ -312,6 +347,7 @@ def run(app,win,bridge,root):
             wait(570)
             assert bridge.cid!=original and server.requests[-1]['messages'][-1]['content']=='Edited'
             branch=bridge.cid
+            shot("branch")
             click("regen"+str(bridge.lib.history(branch)[-1]['id']))
             wait(550)
             assert bridge.cid!=branch and len(bridge.lib.history(original))==4
@@ -320,7 +356,13 @@ def run(app,win,bridge,root):
             click("dest0")
             assert not bridge.pid and bridge.state()['prompt']==''
             click("project1")
+            assert bridge.act('theme',dict(value='LiquidGlass'))
             shot("overview")
+            click("sourcesTab")
+            click("removeSource1")
+            click("confirmRemoval")
+            assert not bridge.state()['sources']
+            click("chatsTab")
             # New project conversation includes scoped memory but no old attachment.
             server.tokens=8150
             bridge.lib.save(max_tokens="128")
@@ -348,8 +390,8 @@ def run(app,win,bridge,root):
             # Workspace tools through the real request path with the mock backend.
             server.tokens=210
             # The granted root must live outside the library/profile directory.
-            wsdir=root.parent/'wsdata'
-            wsdir.mkdir(exist_ok=True)
+            wsdir=root.parent/(root.name+'-wsdata')
+            wsdir.mkdir(mode=0o700)
             fixture=wsdir/'note.md'
             fixture.write_text('Fixture: workspace tools work.')
             server.fixture=fixture
@@ -383,6 +425,79 @@ def run(app,win,bridge,root):
             # worker thread; a shared main-thread connection would fail here.
             assert any(entry.startswith('search_conversations') for entry in bridge.toollog)
             print("PASS · tool budget exhausted, graceful final no-tools round completed",flush=True)
+            disposable=0
+            for i in range(35):
+                disposable,mid,_=bridge.lib.start(disposable,0,"Scrolling "+str(i))
+                bridge.lib.finish(mid,"Line of text. "*14,"","complete")
+            assert bridge.act("open",dict(id=disposable))
+            wait(300)
+            row=item("chat"+str(original))
+            assert not row.property("selected")
+            point=row.mapToScene(QPointF(45,12)).toPoint()
+            QTest.mouseMove(win,point)
+            wait(20)
+            assert row.property("rowHovered")
+            assert row.property("background").property("color").name()=='#'+bridge.state()['palette']['hover'][-6:]
+            QTest.mouseMove(win,item("newChat").mapToScene(QPointF(20,12)).toPoint())
+            wait(20)
+            assert not row.property("rowHovered")
+            assert row.property("background").property("color").alpha()==0
+            history=item("history")
+            history.forceActiveFocus()
+            QTest.keyClick(win,Qt.Key_End,Qt.ControlModifier)
+            wait(200)
+            bottom=history.property("contentY")
+            from PySide6.QtGui import QWheelEvent
+            local=history.mapToScene(QPointF(90,110))
+            for pixels,angle in [(0,120),(65,0)]:
+                start=history.property("contentY")
+                phases=[Qt.ScrollBegin,Qt.ScrollUpdate,Qt.ScrollUpdate,Qt.ScrollEnd] if pixels else [Qt.NoScrollPhase]
+                for phase in phases:
+                    delta=pixels if phase==Qt.ScrollUpdate else 0
+                    event=QWheelEvent(local,win.mapToGlobal(local.toPoint()),QPoint(0,delta),QPoint(0,angle),
+                                      Qt.NoButton,Qt.NoModifier,phase,False,
+                                      Qt.MouseEventSynthesizedBySystem if pixels else Qt.MouseEventNotSynthesized)
+                    event.setTimestamp(int(time.monotonic()*1000))
+                    QCoreApplication.sendEvent(win,event)
+                    wait(20)
+                wait(350)
+                assert history.property("contentY")<start,(pixels,angle,start,history.property("contentY"),event.isAccepted())
+            history.forceActiveFocus()
+            before=history.property("contentY")
+            QTest.keyClick(win,Qt.Key_PageUp)
+            wait(100)
+            assert history.property("contentY")<before<bottom
+            shot("scroll")
+            click("newChat")
+            click("chat"+str(disposable))
+            wait(200)
+            assert not history.property("atYEnd")
+            history.forceActiveFocus()
+            QTest.keyClick(win,Qt.Key_Home)
+            wait(200)
+            click("earlier")
+            assert len(bridge.history())==70
+            click("latest")
+            wait(200)
+            assert history.property("atYEnd"),[win.property("follow"),bottom,history.property("contentY"),history.property("contentHeight"),history.property("originY")]
+            click("chatOptions")
+            click("deleteChat")
+            shot("confirm-delete")
+            click("cancelRemoval")
+            assert bridge.cid==disposable
+            click("chatOptions")
+            click("deleteChat")
+            click("confirmRemoval")
+            assert not bridge.cid and not bridge.history()
+            print("PASS · hover enter/leave, page up, latest, cancel and confirm deletion",flush=True)
+            click("project1")
+            click("sourcesTab")
+            click("addSources")
+            wait(400)
+            assert item("sourcePicker").property("visible")
+            print("PASS · angle and pixel wheel, navigation, older messages, Add sources picker opened",flush=True)
+            QMetaObject.invokeMethod(item("sourcePicker"),"close")
+            wait(150)
             click("files")
             shot("library")
             click("chooseFile")

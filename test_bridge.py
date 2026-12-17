@@ -121,3 +121,37 @@ class Integration(unittest.TestCase):
         self.assertFalse(a.act('zoom',dict(value='2.5')))
         self.assertFalse(a.act('zoom',dict(value='abc')))
         self.assertEqual(self.lib.settings()['zoom'],'0.750')
+
+    def test_font_order_theme_overrides_and_glass_fallback(self):
+        from unittest.mock import patch
+        with patch.object(appearance.QFontDatabase,'families',return_value=['Consolas','Fira Mono','Menlo']):
+            self.assertEqual(appearance.preferred_font().families(),['Fira Mono','Menlo','Consolas'])
+        with patch.object(appearance.QFontDatabase,'families',return_value=[]):
+            self.assertEqual(appearance.preferred_font().families(),['monospace'])
+        a=self.api
+        (a.theme_dir/'Type.json').write_text('{"font":"Sans Serif","mono":"Consolas"}')
+        self.assertTrue(a.act('theme',dict(value='Type')))
+        self.assertEqual(a.state()['palette']['font'],'Sans Serif')
+        self.assertEqual(a.state()['palette']['mono'],'Consolas')
+        self.assertTrue(a.act('theme',dict(value='LiquidGlass')))
+        self.lib.close()
+        self.lib=Library(self.root)
+        b=Bridge(self.lib,a.theme_dir)
+        self.assertEqual(b.state()['cfg']['theme'],'LiquidGlass')
+        self.assertFalse(b.state()['glass'])
+        self.assertEqual(b.state()['palette'],b.palettes['Dark'])
+
+    def test_delete_while_open_or_busy(self):
+        a=self.api
+        p=self.lib.project(0,'Test','')
+        a.cid,a.mid,_=self.lib.start(0,p,'keep until stopped')
+        a.pid=p
+        cid=a.cid
+        self.assertFalse(a.act('deleteChat',dict(id=cid)))
+        a.receive('partial','','DONE')
+        other,mid,_=self.lib.start(0,0,'other')
+        self.lib.finish(mid,'reply','','complete')
+        self.assertTrue(a.act('deleteChat',dict(id=other)))
+        self.assertEqual(a.cid,cid)
+        self.assertTrue(a.act('deleteChat',dict(id=cid)))
+        self.assertEqual((a.cid,a.pid,a.history()),(0,p,[]))

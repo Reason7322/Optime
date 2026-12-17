@@ -37,7 +37,7 @@ class Bridge(QObject):
     toolActivity = Signal(list)
     zoomRequested = Signal(int)
 
-    def __init__(self, library, theme_dir):
+    def __init__(self, library, theme_dir, glass=None):
         super().__init__()
         self.lib = library
         self.runtime=Runtime(self)
@@ -45,8 +45,10 @@ class Bridge(QObject):
         self.files={}
         self.measurement.connect(self.measure)
         self.theme_dir = theme_dir
-        self.palettes,self.errors = appearance.themes(theme_dir)
+        self.glass = glass
+        self.palettes,self.errors = appearance.themes(theme_dir,self.glass)
         self.cid = self.pid = self.mid = 0
+        self.limits = {}
         self.limit = 60
         self.counts = {}
         self.query = self.body = self.reason = ''
@@ -91,8 +93,10 @@ class Bridge(QObject):
         count = l.one("select count(*) from messages where chat=?",self.cid)[0] if self.cid else 0
         overview = l.overview(self.pid,self.counts.get(self.pid,10)+1) if self.pid and not self.cid else []
         return dict(cfg=dict(cfg,name=models.display(cfg['model'])), palette=self.palettes[cfg['theme']],
-                    themes=list(self.palettes),
+                    themes=list(self.palettes),glass=bool(self.glass) and cfg['theme']=='LiquidGlass',
+                    glassAvailable=bool(self.glass),
                     directory=str(self.theme_dir), library=str(l.path.parent), themeErrors='\n'.join(self.errors),
+                    sources=l.sources(self.pid) if self.pid and not self.cid else [],
                     nav=nav, projects=projects, project=project, cid=self.cid,pid=self.pid,
                     chat=chat, overview=overview[:self.counts.get(self.pid,10)],
                     more=len(overview)>self.counts.get(self.pid,10),
@@ -202,6 +206,26 @@ class Bridge(QObject):
         if self.mid and info['warning']>before:
             self.notice.emit("Context warning · "+info['label']+" · click context to compact")
 
+    @Slot(int,'QVariantList',result=bool)
+    def addSources(self,pid,urls):
+        try:
+            if not pid or pid!=self.pid or self.cid:
+                raise ValueError("Open the project first")
+            self.lib.add_sources(pid,[self.localPath(QUrl(url)) for url in urls])
+            self.changed.emit(False)
+            return True
+        except Exception as exc:
+            self.notice.emit("Source rejected · "+str(exc).replace("per message","per selection"))
+            return False
+
+    @Slot(int,result=str)
+    def sourceText(self,sid):
+        try:
+            return self.lib.one("select body from sources where project=? and id=?",self.pid,sid)[0]
+        except ValueError as exc:
+            self.notice.emit(str(exc))
+            return ""
+
     @Slot(str,'QVariantMap',result=bool)
     def act(self,op,a):
         try:
@@ -231,7 +255,7 @@ class Bridge(QObject):
                 threading.Thread(target=self.discover,args=(value,),daemon=True).start()
                 return True
             if op=='theme':
-                self.palettes,self.errors = appearance.themes(self.theme_dir)
+                self.palettes,self.errors = appearance.themes(self.theme_dir,self.glass)
                 l.save(theme=value if value in self.palettes else 'Dark')
             elif op=='settings':
                 client.validate(a['endpoint'])
@@ -259,6 +283,7 @@ class Bridge(QObject):
                 self.counts[item] = self.counts.get(item,10 if item else 30)+10 if op=='more' else (10 if item else 30)
             elif op=='older':
                 self.limit += 60
+                self.limits[self.cid]=self.limit
             elif op=='expand':
                 l.change(op,item,value)
             elif op=='effort':
@@ -281,10 +306,23 @@ class Bridge(QObject):
                     self.notice.emit("Model selected · it is not running. Load it under Settings → Local models.")
             elif self.mid:
                 raise ValueError("Stop the current response first")
+            elif op=='removeSource':
+                l.remove_source(self.pid,item)
+            elif op=='deleteChat':
+                if self.importing or self.pending:
+                    raise ValueError("Finish importing or saving first")
+                l.delete_chat(item)
+                self.files.pop(('chat',item),None)
+                self.limits.pop(item,None)
+                if self.cid==item:
+                    self.cid=0
+                    self.limit=60
+                    self.measure({})
+                    self.filesChanged.emit(self.attached())
             elif op=='open':
                 self.pid = (l.one("select project from chats where id=?",item)[0] or 0) if item else int(a.get('pid',0))
                 self.cid = item
-                self.limit = 60
+                self.limit = self.limits.get(item,60)
                 last=l.run("select metrics from extras join messages on messages.id=extras.mid where chat=? and role='assistant' order by mid desc limit 1",(item,)).fetchone()
                 import json
                 self.measure(json.loads(last[0]) if last else {})
@@ -340,7 +378,7 @@ class Bridge(QObject):
                 threading.Thread(target=self.ingest,args=(value,)).start()
             else:
                 raise ValueError("Unknown action")
-            self.changed.emit(op in ("send","open","older","restore"))
+            self.changed.emit(op in ("send","open","older","restore","deleteChat"))
             return True
         except Exception as exc:
             self.notice.emit(f"{op.capitalize()} failed · {exc}")

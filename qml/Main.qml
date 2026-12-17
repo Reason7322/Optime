@@ -61,9 +61,16 @@ ApplicationWindow {
     property string thought: ""
     property var drafts: ({})
     property bool follow: true
+    property bool showingSources: false
+    property var offsets: ({})
     property var historyRows: api.history()
     property int columnWidth: Math.min(780*zoom,main.width-2*t.padding*2)
     color: t.bg
+    background: Image {
+        source: win.s.glass ? "image://kvantum/window" : ""
+        sourceSize: Qt.size(Math.max(1,width),Math.max(1,height))
+        cache: false
+    }
     font.family: t.font
     font.pixelSize: t.size
     palette.window: t.dialog
@@ -89,14 +96,21 @@ ApplicationWindow {
     function key() { return s.cid+"-"+s.pid }
     function openChat(cid,pid) {
         drafts[key()]=box.input.text
+        if (s.cid) offsets[s.cid]=follow ? undefined : timeline.bookmark()
         if (!api.act("open",{id:cid,pid:pid})) return
         box.input.text=drafts[key()] || ""
         if (width<800) sidebar=false
-        follow=true
-        Qt.callLater(bottom)
+        showingSources=false
+        const saved=offsets[cid]
+        follow=saved===undefined
+        Qt.callLater(function(){
+            if (win.s.cid!==cid) return
+            if (win.follow) win.bottom()
+            else timeline.restoreBookmark(saved)
+        })
         box.input.forceActiveFocus()
     }
-    function bottom() { timeline.positionViewAtEnd() }
+    function bottom() { timeline.forceLayout(); timeline.positionViewAtEnd() }
     function send(body,id) {
         let old=key()
         if (!api.act("send",{id:id,value:body})) return false
@@ -123,6 +137,8 @@ ApplicationWindow {
         if (text) {
             const req=JSON.parse(text)
             content.text=req.model+" · "+req.endpoint+"\n\n"+(req.prompt || "(No system prompt)")+(req.summary ? "\n\nSummary through message "+req.summary.through+"\n"+req.summary.summary : "")
+            if (req.sources && req.sources.length)
+                content.text+="\n\nProject references\n"+req.sources.map(r=>r.name+"\n"+r.text).join("\n\n")
         } else {
             editor.mode="Current instructions"
             content.text=(s.pid ? s.project.name : "Default")+"\n\n"+(s.prompt || "(No system prompt)")
@@ -143,6 +159,7 @@ ApplicationWindow {
         function onChanged(refreshHistory) {
             const y=timeline.contentY-timeline.originY
             win.s=api.state()
+            if (!win.s.pid || win.s.cid) win.showingSources=false
             if (!refreshHistory) return
             win.historyRows=api.history()
             if (win.follow) Qt.callLater(win.bottom)
@@ -158,6 +175,8 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+K"; onActivated: {win.sidebar=true; rail.find()} }
     Shortcut { sequence: "Ctrl+B"; onActivated: win.sidebar=!win.sidebar }
     Shortcut { sequence: "Ctrl+,"; onActivated: prefs.open() }
+    Shortcut { sequence: "PgUp"; enabled: timeline.visible && !timeline.activeFocus && box.input.activeFocus; onActivated: timeline.page(-1) }
+    Shortcut { sequence: "PgDown"; enabled: timeline.visible && !timeline.activeFocus && box.input.activeFocus; onActivated: timeline.page(1) }
     Shortcut { sequence: "Ctrl+End"; onActivated: {win.follow=true;win.bottom()} }
     Shortcut { sequence: "Ctrl+."; onActivated: api.act("stop",{}) }
     Shortcut { sequence: "Ctrl++"; onActivated: win.adjustZoom(win.zoom*1.1) }
@@ -217,21 +236,38 @@ ApplicationWindow {
             }
         }
         Caption {
+            id: heading
             visible: !win.s.cid
             anchors.horizontalCenter: parent.horizontalCenter
             width: win.columnWidth
-            y: box.y-height-win.t.padding*2
+            y: win.s.pid ? top.y+top.height+win.t.padding : box.y-height-win.t.padding*2
             horizontalAlignment: win.s.pid ? Text.AlignLeft : Text.AlignHCenter
             text: win.s.pid ? "▱  "+win.s.project.name : "Where should we begin?"
             font.pixelSize: win.t.size+12*win.zoom
             font.weight: Font.Medium
         }
-        Composer {
-            id: box
-            visible: !win.s.chat.source
+        RowLayout {
+            id: projectTabs
+            visible: !!win.s.pid && !win.s.cid
             width: win.columnWidth
             anchors.horizontalCenter: parent.horizontalCenter
-            y: win.s.cid ? main.height-height-36 : win.s.pid ? Math.min(main.height/3,150) : main.height/2-height/2
+            y: heading.y+heading.height+win.t.gap
+            Btn { objectName: "chatsTab"; text: "Chats"; selected: !win.showingSources; onClicked: win.showingSources=false }
+            Btn { objectName: "sourcesTab"; text: "Sources"; selected: win.showingSources; onClicked: win.showingSources=true }
+            Item { Layout.fillWidth: true }
+            Btn {
+                objectName: "projectSettings"
+                text: win.columnWidth>400*win.zoom ? "⚙ Settings" : "⚙"
+                hint: "Project settings"
+                onClicked: win.editProject(win.s.project)
+            }
+        }
+        Composer {
+            id: box
+            visible: !win.s.chat.source && !win.showingSources
+            width: win.columnWidth
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: win.s.cid ? main.height-height-36 : win.s.pid ? projectTabs.y+projectTabs.height+win.t.padding : main.height/2-height/2
         }
         Caption {
             visible: !!win.s.cid
@@ -246,16 +282,47 @@ ApplicationWindow {
         }
         ColumnLayout {
             visible: !!win.s.pid && !win.s.cid
-            y: box.y+box.height+win.t.padding
+            y: box.y+(box.visible ? box.height+win.t.padding : 0)
             width: win.columnWidth
             height: parent.height-y-win.t.padding
             anchors.horizontalCenter: parent.horizontalCenter
             RowLayout {
-                Btn { text: "Chats"; selected: true; rounding: height/2 }
-                Btn { text: "Project settings"; ink: win.t.muted; onClicked: win.editProject(win.s.project) }
+                visible: win.showingSources
+                Layout.fillWidth: true
+                Caption {
+                    text: win.s.sources.length ? "Reference files for this project" : "Add text or Markdown to use in chats."
+                    color: win.t.muted; Layout.fillWidth: true; wrapMode: Text.Wrap
+                }
+                Btn {
+                    objectName: "addSources"; text: "Add sources"; primary: true
+                    onClicked: { sourcePicker.pid=win.s.pid; sourcePicker.open() }
+                }
+            }
+            ListView {
+                id: documents
+                visible: win.showingSources
+                Layout.fillWidth: true; Layout.fillHeight: true; clip: true
+                model: win.s.sources
+                ScrollBar.vertical: ScrollBar {}
+                delegate: RowLayout {
+                    required property var modelData
+                    width: documents.width
+                    Btn {
+                        objectName: "source"+modelData.id
+                        text: modelData.name; alignLeft: true; Layout.fillWidth: true
+                        onClicked: win.readText(modelData.name,api.sourceText(modelData.id))
+                    }
+                    Caption { text: win.formattedSize(modelData.size); color: win.t.muted }
+                    Btn {
+                        objectName: "removeSource"+modelData.id
+                        text: "Remove"; ink: win.t.muted
+                        onClicked: removal.ask(modelData,true)
+                    }
+                }
             }
             ListView {
                 id: overview
+                visible: !win.showingSources
                 Layout.fillWidth: true; Layout.fillHeight: true; clip: true
                 model: win.s.overview
                 ScrollBar.vertical: ScrollBar {}
@@ -302,17 +369,53 @@ ApplicationWindow {
             spacing: win.t.padding*1.8
             cacheBuffer: 450
             reuseItems: false
-            ScrollBar.vertical: ScrollBar { onPressedChanged: if (pressed) win.follow=false }
+            function bookmark() {
+                let i=indexAt(1,contentY+1)
+                if (i<0) i=indexAt(1,contentY+spacing+1)
+                const row=i>=0 ? itemAtIndex(i) : null
+                return {index:Math.max(0,i),delta:row ? contentY-row.y : 0}
+            }
+            function restoreBookmark(mark) {
+                forceLayout()
+                positionViewAtIndex(mark.index,ListView.Beginning)
+                const row=itemAtIndex(mark.index)
+                if (row) contentY=row.y+mark.delta
+                returnToBounds()
+            }
+            function scrollBy(distance) {
+                win.follow=false
+                contentY=Math.min(originY+Math.max(0,contentHeight-height),Math.max(originY,contentY+distance))
+                win.follow=atYEnd
+            }
+            function page(direction) {
+                scrollBy(direction*height*0.9)
+            }
+            Keys.onPressed: event => {
+                if (event.key===Qt.Key_Home) {
+                    win.follow=false
+                    positionViewAtBeginning()
+                    event.accepted=true
+                }
+                if (event.key===Qt.Key_PageUp || event.key===Qt.Key_PageDown) {
+                    page(event.key===Qt.Key_PageUp ? -1 : 1)
+                    event.accepted=true
+                }
+            }
             header: Btn {
                 x: (timeline.width-width)/2
                 visible: win.s.older
                 height: visible ? implicitHeight : win.t.padding
+                objectName: "earlier"
                 text: "Load earlier messages"
                 onClicked: {
                     win.follow=false
                     const count=timeline.count
+                    const mark=timeline.bookmark()
                     api.act("older",{})
-                    Qt.callLater(function(){timeline.positionViewAtIndex(timeline.count-count,ListView.Beginning)})
+                    Qt.callLater(function(){
+                        mark.index+=timeline.count-count
+                        timeline.restoreBookmark(mark)
+                    })
                 }
             }
             delegate: Message { x: (timeline.width-width)/2; width: win.columnWidth }
@@ -320,7 +423,18 @@ ApplicationWindow {
             onMovementEnded: win.follow=atYEnd
             onContentHeightChanged: if (win.follow && visible) Qt.callLater(win.bottom)
         }
+        MouseArea {
+            anchors.fill: timeline
+            visible: timeline.visible
+            acceptedButtons: Qt.NoButton
+            onWheel: wheel => {
+                // Some touchpads supply pixel deltas without wheel ticks.
+                wheel.accepted=wheel.pixelDelta.y!==0 && wheel.angleDelta.y===0
+                if (wheel.accepted) timeline.scrollBy(-wheel.pixelDelta.y)
+            }
+        }
         Btn {
+            objectName: "latest"
             visible: timeline.visible && !timeline.atYEnd
             anchors.horizontalCenter: parent.horizontalCenter
             y: timeline.y+timeline.height-height-6
@@ -336,6 +450,14 @@ ApplicationWindow {
     WorkspacePanel { id: workspaceSheet }
     property alias modelMenu: modelMenu
     FileDialog {
+        id: sourcePicker
+        objectName: "sourcePicker"
+        property int pid
+        title: "Add sources"
+        fileMode: FileDialog.OpenFiles
+        onAccepted: api.addSources(pid,selectedFiles)
+    }
+    FileDialog {
         id: attachmentPicker
         fileMode: FileDialog.OpenFiles
         onAccepted: api.attach(selectedFiles)
@@ -343,7 +465,7 @@ ApplicationWindow {
     DropArea {
         anchors.fill: parent
         onDropped: drop => {
-            if (drop.hasUrls && api.attach(drop.urls)) drop.acceptProposedAction()
+            if (drop.hasUrls && (win.showingSources ? api.addSources(win.s.pid,drop.urls) : api.attach(drop.urls))) drop.acceptProposedAction()
         }
     }
     Popup {
@@ -363,11 +485,55 @@ ApplicationWindow {
             Choice { visible: options.d.kind==="chat"; text: "Rename"; onClicked: { renameField.text=options.d.title; renameDialog.open() } }
             Choice { visible: options.d.kind==="chat"; objectName: "move"; text: "Move to project"; onClicked: moveDialog.open() }
             Choice { visible: options.d.kind==="chat" && options.d.id===win.s.cid; text: "Export conversation"; onClicked: files.choose("export") }
+            Choice { visible: options.d.kind==="chat"; objectName: "deleteChat"; text: "Delete chat"; ink: win.t.danger; onClicked: removal.ask(options.d,false) }
             Choice { visible: options.d.kind==="new"; text: "New project"; onClicked: win.editProject({}) }
             Choice { text: "Current instructions"; onClicked: win.inspect("") }
             Choice { text: "Memory"; onClicked: memoryPanel.open() }
             Choice { text: "Settings"; onClicked: prefs.open() }
             Choice { visible: options.d.kind==="project"; text: "Delete project"; ink: win.t.danger; onClicked: confirmDelete.open() }
+        }
+    }
+    Sheet {
+        id: removal
+        property var target: ({})
+        property bool source
+        function ask(data,isSource) {
+            target=data
+            source=isSource
+            open()
+        }
+        ColumnLayout {
+            width: parent.width
+            spacing: win.t.padding
+            Caption { text: removal.source ? "Remove source?" : "Delete chat?"; font.bold: true }
+            Caption {
+                Layout.fillWidth: true; wrapMode: Text.Wrap; maximumLineCount: 4
+                text: removal.target.name || removal.target.title || ""
+            }
+            Caption {
+                Layout.fillWidth: true; wrapMode: Text.Wrap; color: win.t.muted
+                text: removal.source ? "Past requests and the original file will stay intact." :
+                    removal.target.source ? "Only the imported copy will be deleted. The original archive will stay intact." :
+                    "This permanently deletes the conversation and its attachments."
+            }
+            RowLayout {
+                Item { Layout.fillWidth: true }
+                Btn { objectName: "cancelRemoval"; text: "Cancel"; onClicked: removal.close() }
+                Btn {
+                    objectName: "confirmRemoval"; text: removal.source ? "Remove" : "Delete chat"; ink: win.t.danger
+                    onClicked: {
+                        const id=removal.target.id
+                        const current=!removal.source && id===win.s.cid
+                        if (!api.act(removal.source ? "removeSource" : "deleteChat",{id:id})) return
+                        if (!removal.source) {
+                            delete win.offsets[id]
+                            for (const k in win.drafts) if (k.startsWith(id+"-")) delete win.drafts[k]
+                            if (current) box.input.text=win.drafts[win.key()] || ""
+                        }
+                        removal.close()
+                    }
+                }
+            }
         }
     }
     Sheet {
@@ -435,7 +601,7 @@ ApplicationWindow {
         ColumnLayout {
             width: parent.width
             Caption { text: "Delete project and instructions?"; font.pixelSize: win.t.size+3*win.zoom; Layout.fillWidth: true }
-            Caption { text: "Chats will move outside projects and use the default prompt."; wrapMode: Text.Wrap; Layout.fillWidth: true }
+            Caption { text: "Project sources will be removed. Chats will move outside projects and use the default prompt."; wrapMode: Text.Wrap; Layout.fillWidth: true }
             RowLayout {
                 Btn { text: "Cancel"; onClicked: confirmDelete.close() }
                 Btn { text: "Delete project"; ink: win.t.danger; onClicked: if (api.act("delete",{id:options.d.id})) confirmDelete.close() }
@@ -448,7 +614,7 @@ ApplicationWindow {
         property string mode
         ColumnLayout {
             width: parent.width
-            Caption { text: editor.mode; font.pixelSize: win.t.size+4*win.zoom }
+            Caption { Layout.fillWidth: true; text: editor.mode; font.pixelSize: win.t.size+4*win.zoom }
             Area { id: content; objectName: "editContent"; Layout.fillWidth: true; Layout.preferredHeight: Math.min(300*zoom,win.height*0.45); readOnly: !editor.mid }
             RowLayout {
                 Btn { text: "Close"; onClicked: editor.close() }
