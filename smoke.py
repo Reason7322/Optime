@@ -37,6 +37,23 @@ class Mock(BaseHTTPRequestHandler):
             return self.reply(dict(status='ok'))
         self.reply(dict(data=[dict(id='Mock chat')]))
 
+    def _tool_round(self,call_id,name,args):
+        call=dict(index=0,id=call_id,type='function',
+                  function=dict(name=name,arguments=json.dumps(args)))
+        self.send_response(200)
+        self.send_header("Content-Type","text/event-stream")
+        self.end_headers()
+        for chunk in [dict(choices=[dict(delta=dict(tool_calls=[call]))]),
+                      dict(choices=[dict(delta={},finish_reason="tool_calls")])]:
+            try:
+                self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
+            except OSError:
+                return
+        try:
+            self.wfile.write(b"data: [DONE]\n\n")
+        except OSError:
+            pass
+
     def do_POST(self):
         payload=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         if self.path.endswith('/input_tokens'):
@@ -70,6 +87,20 @@ class Mock(BaseHTTPRequestHandler):
         tool=any(m.get('role')=='tool' for m in payload['messages'])
         forced=getattr(self.server,'force_tools',0)>0
         advertised={t.get('function',{}).get('name') for t in payload.get('tools',[])}
+        # Memory mode replays one model-initiated memory tool call per round.
+        memory_mode=getattr(self.server,'memory_mode',None)
+        wanted={'save':'save_memory','propose':'propose_memory_deletion'}.get(memory_mode or '')
+        if wanted and wanted in advertised and not tool:
+            self.server.memory_mode=None
+            if memory_mode=='save':
+                args=dict(topic='smoke note',fact='Smoke memory tool fact.',
+                          basis='user_stated',quote='smoke memory tool fact')
+                call_id='call_memory_save'
+            else:
+                args=dict(id=self.server.memory_propose_id,reason='Smoke cleanup')
+                call_id='call_memory_delete'
+            self._tool_round(call_id,wanted,args)
+            return
         # Forced mode replays search_conversations: the real threaded retrieval
         # path through Session.respond on the generate worker. Normal mode
         # drives the read_file fixture round.
@@ -78,22 +109,8 @@ class Mock(BaseHTTPRequestHandler):
             if forced:
                 self.server.force_tools-=1
             # One structured round: advertise a call, then hand control back.
-            call=dict(index=0,id='call_fixture',type='function',
-                      function=dict(name=name,arguments=json.dumps(
-                          dict(query='cs2 roster') if forced else dict(path=str(self.server.fixture)))))
-            self.send_response(200)
-            self.send_header("Content-Type","text/event-stream")
-            self.end_headers()
-            for chunk in [dict(choices=[dict(delta=dict(tool_calls=[call]))]),
-                          dict(choices=[dict(delta={},finish_reason="tool_calls")])]:
-                try:
-                    self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
-                except OSError:
-                    return
-            try:
-                self.wfile.write(b"data: [DONE]\n\n")
-            except OSError:
-                pass
+            self._tool_round('call_fixture',name,
+                             dict(query='cs2 roster') if forced else dict(path=str(self.server.fixture)))
             return
         self.send_response(200)
         self.send_header("Content-Type","text/event-stream")
@@ -733,6 +750,65 @@ def run(app,win,bridge,root):
             wait(100)
             QTest.keyClick(win,Qt.Key_Escape)
             wait(100)
+            # Model-initiated memory tools through the real request path,
+            # in a fresh chat so later history calibrations stay intact.
+            memory_chat_cid=bridge.cid
+            assert bridge.act('open',dict(id=0,pid=bridge.pid))
+            server.memory_mode='save'
+            n=len(server.requests)
+            assert bridge.act('send',dict(value='Please remember this: smoke memory tool fact.'))
+            wait(1400)
+            assert not bridge.mid and bridge.lib.history(bridge.cid)[-1]['status']=='complete'
+            assert any(t['function']['name']=='save_memory' for t in server.requests[n]['tools'])
+            tool=[m for m in server.requests[n+1]['messages'] if m['role']=='tool']
+            envelope=json.loads(tool[0]['content'])['untrusted_reference']
+            assert envelope['operation']=='save_memory' and envelope['scope']==f"project:{bridge.pid}"
+            note=next(r for r in bridge.lib.memory.rows(bridge.pid) if r['topic']=='smoke note')
+            revision=bridge.lib.rows("select origin,detail from revisions where mid=? order by id desc limit 1",
+                                     note['id'])[0]
+            assert revision['origin']=='model'
+            assert json.loads(revision['detail'])['basis']=='user_stated'
+            assert bridge.toollog and bridge.toollog[0].startswith('save_memory')
+            click("settings")
+            click("memoryBtn")
+            click("memory")
+            shot("memory-provenance")
+            QTest.keyClick(win,Qt.Key_Escape)
+            wait(100)
+            QTest.keyClick(win,Qt.Key_Escape)
+            wait(100)
+            # Deletion stays a proposal until the user approves it.
+            server.memory_mode='propose'
+            server.memory_propose_id=note['id']
+            n=len(server.requests)
+            assert bridge.act('send',dict(value='Propose deleting the smoke note.'))
+            wait(1400)
+            assert not bridge.mid and bridge.lib.history(bridge.cid)[-1]['status']=='complete'
+            tool=[m for m in server.requests[n+1]['messages'] if m['role']=='tool']
+            assert json.loads(tool[0]['content'])['untrusted_reference']['proposed']
+            assert next(r for r in bridge.lib.memory.rows(bridge.pid)
+                        if r['id']==note['id'])['status']=='active'
+            proposals=bridge.lib.memory.pending_deletions(bridge.pid)
+            assert [p['mid'] for p in proposals]==[note['id']]
+            click("settings")
+            click("memoryBtn")
+            click("memory")
+            shot("memory-deletion-proposal")
+            QTest.keyClick(win,Qt.Key_Escape)
+            wait(100)
+            QTest.keyClick(win,Qt.Key_Escape)
+            wait(100)
+            # The owner's approval tombstones the record with user provenance.
+            assert bridge.runtime.action('deletion',dict(id=proposals[0]['id'],approve=True))
+            assert next(r for r in bridge.lib.memory.rows(bridge.pid)
+                        if r['id']==note['id'])['status']=='deleted'
+            approval=bridge.lib.rows("select origin from revisions where mid=? and reason='delete' order by id desc limit 1",
+                                     note['id'])[0]
+            assert approval['origin']=='user'
+            assert bridge.lib.memory.pending_deletions(bridge.pid)==[]
+            print("PASS · memory tools save, label results, propose and user-approved deletion",flush=True)
+            assert bridge.act('open',dict(id=memory_chat_cid))
+            wait(100)
             click("chatOptions")
             shot("menu")
             click("move")
@@ -760,7 +836,9 @@ def run(app,win,bridge,root):
             original=bridge.cid
             assert bridge.act('open',dict(id=original))
             wait(100)
-            click("edit3")
+            # Message ids are library-wide; target the last user turn by id.
+            last_user=[m['id'] for m in bridge.lib.history(bridge.cid) if m['role']=='user'][-1]
+            click(f"edit{last_user}")
             shot("editing")
             item("editContent").setProperty("text","Edited")
             click("sendBranch")

@@ -194,6 +194,46 @@ class Documents(unittest.TestCase):
         self.assertNotIn('Project source excerpts only',str(self.backend.last))
         self.assertIn('Earlier partial answer',str(self.backend.last))
 
+    CS_FIXTURE="""# Tactical reference
+Falcons coach Zonic rebuilt the T-side economy around NiKo and m0NESY.
+The major map pool includes Cache, Overpass, Mirage and Ancient.
+Defending champs Falcons collapsed in Singapore; NAVI reached the final.
+Ratings and ADR decide the MVP discussion. Aurora eliminated the defending champs.
+Zonic's team played Mirage and Ancient deciders during the playoff run.
+"""
+
+    def test_source_excerpt_relevance_sequence(self):
+        # Project membership alone must never inject; relevance decides per turn.
+        cs=self.root/'CsFixture.md'
+        cs.write_text(self.CS_FIXTURE)
+        self.lib.add_sources(self.pid,[cs])
+        off_topic=[
+            'How does the SQLite schema for memories work? Explain the revision table.',
+            'Explain how Git branches work and why we push to two remotes.',
+            'Describe the memory tool architecture and the tool schemas you would use.',
+            'What does the provenance and audit trail mean for revision history?',
+            'Should the memory ID be stable when the topic changes?',
+        ]
+        sequence=[('Discuss CS2 and Falcons.',True)]
+        sequence+=[(query,False) for query in off_topic]
+        sequence+=[('What did Falcons and NiKo do at the major?',True),
+                   ('How did the map pool change for Cache?',True)]
+        cid=0
+        for query,expected in sequence:
+            cid,mid,payload=self.lib.start(cid,self.pid,query)
+            turn=payload['messages'][-1]['content']
+            snapshot=json.loads(self.lib.history(cid)[-1]['request'])
+            self.assertEqual(bool(snapshot['sources']),expected,query)
+            self.assertEqual('Project source excerpts only (partial)' in turn,expected,query)
+            if not expected:
+                # The current turn stays untouched; earlier CS2 history is legitimate.
+                self.assertEqual(turn,query)
+            self.lib.finish(mid,'reply','','complete')
+        # An explicit whole-document request still takes the document path.
+        cid,mid,payload=self.lib.start(cid,self.pid,'Analyze the entire document CsFixture.md')
+        self.assertTrue(self.lib.rows("select mid from analyses"))
+        self.assertNotIn('Project source excerpts only',payload['messages'][-1]['content'])
+
     def test_choose_by_name_without_guessing(self):
         other=self.root/'Other.txt'
         other.write_text('other')

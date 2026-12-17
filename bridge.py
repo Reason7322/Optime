@@ -3,6 +3,7 @@ import analysis_run
 import documents
 import attachments
 import contextfiles
+import memory
 import metrics
 import models
 from runtime import Runtime
@@ -30,7 +31,12 @@ CONVERSATION_TOOL=dict(type='function',function=dict(
 # to the raw identifier.
 TOOL_LABELS=dict(read_file='Reading files',write_file='Writing files',
                  edit_file='Editing files',search_files='Searching files',
-                 list_directory='Listing folders',search_conversations='Searching conversations')
+                 list_directory='Listing folders',search_conversations='Searching conversations',
+                 search_memories='Searching memories',list_memories='Browsing memories',
+                 read_memory='Reading memory',save_memory='Saving memory',
+                 update_memory='Updating memory',rename_memory='Renaming memory topic',
+                 merge_memories='Merging memories',
+                 propose_memory_deletion='Proposing memory deletion')
 
 
 class Bridge(QObject):
@@ -430,7 +436,7 @@ class Bridge(QObject):
                     self.mid=item
                 else:
                     key=self.draft_key()
-                    extra,access=self.workspace_request(self.pid,value)
+                    extra,access,memtools=self.workspace_request(self.pid,value)
                     self.cid,self.mid,payload=l.start(self.cid,self.pid,value,item,
                         [] if item or a.get('source') else self.files.get(key,[]),extra,int(a.get('source',0)))
                     if not item and not a.get("source"):
@@ -446,7 +452,9 @@ class Bridge(QObject):
                     self.analysisWorker=threading.Thread(target=self.analyze,args=(self.mid,cfg,self.cancel))
                     self.analysisWorker.start()
                 else:
-                    session=toolflow.Session(access,self.cancel,partial(self.lib.search_conversations,scope=self.pid)) if extra else None
+                    session=toolflow.Session(access,self.cancel,
+                        partial(self.lib.search_conversations,scope=self.pid),
+                        memories=memtools.execute) if extra else None
                     threading.Thread(target=self.generate,args=(cfg,payload,self.cancel,session),daemon=True).start()
             elif op=='export':
                 l.export(self.cid,value)
@@ -509,11 +517,16 @@ class Bridge(QObject):
             self.notice.emit(str(exc))
             return None,None
         access=prepared['access']
-        # Conversation search works even without filesystem roots.
+        # Conversation search works even without filesystem roots. Memory tools
+        # stay inside the chat's own scope and follow the memory setting.
+        memtools=memory.MemoryTools(self.lib,pid or 0)
+        memory_on=self.lib.settings()['memory']=='on'
         tools=(access.tools() if access else [])+[CONVERSATION_TOOL]
+        if memory_on:
+            tools+=memtools.tools()
         extra=dict(startup=prepared['identity'],policy=contextfiles.POLICY,
                    refs=prepared['refs'],tools=tools)
-        return extra,access
+        return extra,access,memtools
 
     def generate(self,cfg,payload,cancel,session=None):
         url=cfg['endpoint']

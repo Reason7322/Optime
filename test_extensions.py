@@ -200,7 +200,7 @@ class Features(unittest.TestCase):
         legacy=library.Library(folder)
         self.addCleanup(legacy.close)
         self.assertEqual(legacy.prompt(1),self.l.prompt(1))
-        self.assertEqual(legacy.one('pragma user_version')[0],3)
+        self.assertEqual(legacy.one('pragma user_version')[0],4)
 
     def test_profiles(self):
         path=self.root/'a.gguf'

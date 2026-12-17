@@ -1,14 +1,17 @@
 """Scoped facts. Only the store can translate a model proposal into a write."""
 import json
 import re
+import sqlite3
 import time
 from difflib import SequenceMatcher
 
 SCHEMA = """
-CREATE TABLE memories(scope INTEGER NOT NULL, topic TEXT NOT NULL, fact TEXT NOT NULL,
+CREATE TABLE memories(id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scope INTEGER NOT NULL, topic TEXT NOT NULL, fact TEXT NOT NULL,
     status TEXT NOT NULL, protected INTEGER NOT NULL, source INTEGER, created REAL, updated REAL,
-    PRIMARY KEY(scope,topic));
-CREATE TABLE revisions(id INTEGER PRIMARY KEY,scope INTEGER,topic TEXT,record TEXT,reason TEXT);
+    UNIQUE(scope,topic));
+CREATE TABLE revisions(id INTEGER PRIMARY KEY,scope INTEGER,topic TEXT,record TEXT,reason TEXT,
+    mid INTEGER,origin TEXT,detail TEXT);
 CREATE TABLE pending(mid INTEGER PRIMARY KEY REFERENCES messages ON DELETE CASCADE, scope INTEGER, chat INTEGER, attempts INTEGER DEFAULT 0);
 CREATE TABLE extras(mid INTEGER PRIMARY KEY REFERENCES messages ON DELETE CASCADE, files TEXT DEFAULT '[]', metrics TEXT DEFAULT '{}');
 CREATE TABLE summaries(chat INTEGER REFERENCES chats, through INTEGER REFERENCES messages ON DELETE CASCADE, summary TEXT,
@@ -16,7 +19,7 @@ CREATE TABLE summaries(chat INTEGER REFERENCES chats, through INTEGER REFERENCES
 CREATE TABLE profiles(path TEXT PRIMARY KEY, config TEXT NOT NULL);
 PRAGMA user_version=2;
 """
-TABLES = ('memories','revisions','pending','extras','summaries','profiles')
+TABLES = ('memories','revisions','memory_deletions','pending','extras','summaries','profiles')
 SECRET = re.compile(r'pass(word|phrase|wd)|\bpin\b|credential|secret|private.key|api[ _-]?key|access.token|bearer\s|token\s*[:=]|sk-\w{8}|[a-z0-9_+/=-]{36,}|://[^/ ]+:[^/ ]+@',re.I)
 PRIVATE = re.compile(r"do(?:n['’]t| not) (?:ever )?(?:remember|save|store|retain|memorize)|never (?:remember|save|store)|off the record|no memory|nie zapamiętuj|do not add (?:this )?to memory|keep this private|without saving|\[private\]",re.I)
 RULES = """Extract durable user preferences and technical facts from the user field only.
@@ -29,6 +32,64 @@ Skip secrets, questions, one-off tasks and guesses. Use short stable topics. Nev
 Use set for new facts and explicit corrections. Reuse an existing topic for updates.
 Use uncertain for unresolved conflict. Use forget only for an explicit removal request, with fact="".
 Use merge only for existing topics with identical facts, listing old topic names in from. Otherwise from must be []."""
+
+def _columns(db,table):
+    return [row[1] for row in db.execute(f"pragma table_info({table})")]
+
+
+def _canonical(table):
+    match=re.search(rf'CREATE TABLE {table}\(.*?\);',SCHEMA,re.S)
+    if not match:
+        raise ValueError("Schema fragment missing")
+    return match[0]
+
+
+def migrate(db):
+    """Give legacy records stable ids and link their revisions; never rewrite facts.
+
+    Provenance for legacy revisions is derived from the only two write paths the
+    old schema recorded (source NULL = manual UI edit, source set = automatic
+    pipeline). Revisions that cannot be linked keep mid NULL instead of a guess.
+    """
+    if 'id' in _columns(db,'memories'):
+        for column in ('mid','origin','detail'):
+            if column not in _columns(db,'revisions'):
+                db.execute(f"alter table revisions add column {column}")
+        link_revisions(db)
+        return
+    with db:
+        # Rebuild to the canonical SCHEMA text so later backup schema checks match.
+        db.execute("create table memories_hold as select * from memories")
+        db.execute("drop table memories")
+        db.execute(_canonical('memories'))
+        db.execute("""insert into memories(scope,topic,fact,status,protected,source,created,updated)
+            select scope,topic,fact,status,protected,source,created,updated from memories_hold
+            order by scope,created,topic""")
+        db.execute("drop table memories_hold")
+        db.execute("create table revisions_hold as select * from revisions")
+        db.execute("drop table revisions")
+        db.execute(_canonical('revisions'))
+        db.execute("""insert into revisions(id,scope,topic,record,reason,mid,origin,detail)
+            select id,scope,topic,record,reason,NULL,NULL,NULL from revisions_hold""")
+        db.execute("drop table revisions_hold")
+        link_revisions(db)
+
+
+def link_revisions(db):
+    """Attach stable ids and derived provenance to revision rows; never guess a link."""
+    lookup={}
+    for mid,scope,topic,created in db.execute("select id,scope,topic,created from memories"):
+        lookup.setdefault((scope,topic),mid)
+        lookup.setdefault(('created',scope,created),mid)
+    for rid,scope,topic,record in db.execute("select id,scope,topic,record from revisions where mid is null"):
+        try:
+            snapshot=json.loads(record)
+        except ValueError:
+            snapshot={}
+        mid=lookup.get((scope,topic)) or lookup.get(('created',scope,snapshot.get('created')))
+        origin='user' if snapshot.get('source') is None else 'automatic'
+        db.execute("update revisions set mid=?,origin=? where id=?",(mid,origin,rid))
+
 
 def object_schema(fields):
     return dict(type='object',properties=fields,required=list(fields),additionalProperties=False)
@@ -47,6 +108,12 @@ Return only a JSON object with one string field named title."""
 
 # These optional tables leave the original pending schema intact for legacy backups.
 BACKGROUND_SCHEMA="""
+CREATE TABLE IF NOT EXISTS memory_deletions(
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ mid INTEGER NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+ scope INTEGER NOT NULL, reason TEXT NOT NULL DEFAULT '',
+ status TEXT NOT NULL DEFAULT 'pending', created REAL NOT NULL, decided REAL);
+CREATE UNIQUE INDEX IF NOT EXISTS pending_deletion ON memory_deletions(mid) WHERE status='pending';
 CREATE TABLE IF NOT EXISTS memory_issues(
  mid INTEGER PRIMARY KEY REFERENCES pending(mid) ON DELETE CASCADE,
  revision INTEGER NOT NULL, reason TEXT NOT NULL, updated REAL NOT NULL);
@@ -135,6 +202,42 @@ def topic_key(value):
     return key
 
 
+def write_record(view,scope,topic,fact,status,protected,source,reason,origin='automatic',detail=None):
+    """Insert or update one record and append its revision; view provides run/one."""
+    now=time.time()
+    view.run("""insert into memories(scope,topic,fact,status,protected,source,created,updated)
+        values(?,?,?,?,?,?,?,?)
+        on conflict(scope,topic) do update set fact=excluded.fact,status=excluded.status,
+        protected=excluded.protected,source=excluded.source,updated=excluded.updated""",
+        (scope,topic,fact,status,int(protected),source,now,now))
+    record=dict(view.one("select * from memories where scope=? and topic=?",scope,topic))
+    view.run("insert into revisions(scope,topic,record,reason,mid,origin,detail) values(?,?,?,?,?,?,?)",
+             (scope,topic,json.dumps(record),reason,record['id'],origin,
+              json.dumps(detail) if detail is not None else None))
+    return record['id']
+
+
+class _ThreadView:
+    """SQLite view for one tool call. Tool work never shares the main-thread
+    connection, because generation runs on a worker thread."""
+
+    def __init__(self,db):
+        db.row_factory=sqlite3.Row
+        self.db=db
+
+    def one(self,sql,*args):
+        row=self.db.execute(sql,args).fetchone()
+        if row is None:
+            raise ValueError("Item no longer exists")
+        return row
+
+    def rows(self,sql,*args):
+        return [dict(r) for r in self.db.execute(sql,args)]
+
+    def run(self,sql,params=()):
+        return self.db.execute(sql,params)
+
+
 class Memory:
     def __init__(self,lib):
         self.lib=lib
@@ -152,15 +255,8 @@ class Memory:
         rows=[r for r in self.rows(scope) if r['status']=='active' and score(r)]
         return sorted(rows,key=score,reverse=True)[:limit]
 
-    def _write(self,scope,topic,fact,status,protected,source,reason):
-        now=time.time()
-        self.lib.run("""insert into memories values(?,?,?,?,?,?,?,?)
-            on conflict(scope,topic) do update set fact=excluded.fact,status=excluded.status,
-            protected=excluded.protected,source=excluded.source,updated=excluded.updated""",
-            (scope,topic,fact,status,int(protected),source,now,now))
-        record=dict(self.lib.one("select * from memories where scope=? and topic=?",scope,topic))
-        self.lib.run("insert into revisions(scope,topic,record,reason) values(?,?,?,?)",
-                     (scope,topic,json.dumps(record),reason))
+    def _write(self,scope,topic,fact,status,protected,source,reason,origin='automatic',detail=None):
+        return write_record(self.lib,scope,topic,fact,status,protected,source,reason,origin,detail)
 
     def manual(self,scope,topic,fact,action):
         key=topic_key(topic)
@@ -169,11 +265,30 @@ class Memory:
         if action!='delete' and (not fact.strip() or SECRET.search(fact)):
             raise ValueError("Provide a non-sensitive fact")
         with self.lib.db:
-            self._write(scope,key,'' if action=='delete' else fact,
-                        'deleted' if action=='delete' else 'active',action!='release',None,'manual')
+            return self._write(scope,key,'' if action=='delete' else fact,
+                               'deleted' if action=='delete' else 'active',action!='release',None,
+                               'manual',origin='user')
 
     def revision(self,scope):
         return self.lib.one("select coalesce(max(id),0) from revisions where scope=?",scope)[0]
+
+    def pending_deletions(self,scope):
+        return self.lib.rows("""select d.id,d.mid,d.reason,d.created,m.topic,m.protected
+            from memory_deletions d join memories m on m.id=d.mid
+            where d.scope=? and d.status='pending' order by d.id""",scope)
+
+    def resolve_deletion(self,proposal,approve):
+        """The user's decision. Approval tombstones the record; rejection changes nothing."""
+        with self.lib.db:
+            row=self.lib.one("""select d.*,m.topic,m.fact,m.protected,m.status,m.scope from memory_deletions d
+                join memories m on m.id=d.mid where d.id=? and d.status='pending'""",proposal)
+            if approve:
+                if row['status']=='deleted':
+                    raise ValueError("Already deleted")
+                self._write(row['scope'],row['topic'],'','deleted',row['protected'],None,
+                            'delete',origin='user',detail=dict(proposal=proposal))
+            self.lib.run("update memory_deletions set status=?,decided=? where id=?",
+                         ('approved' if approve else 'rejected',time.time(),proposal))
 
     def job(self):
         for row in self.lib.run("""select p.*,m.body,i.revision as original_revision,i.reason
@@ -257,5 +372,268 @@ class Memory:
                 touched.update(duplicates)
                 for other in prior|duplicates:
                     self._write(scope,other,'','deleted',False,job['chat'],'merge')
-                self._write(scope,key,fact,'uncertain' if op=='uncertain' else 'active',False,job['chat'],op)
+                self._write(scope,key,fact,'uncertain' if op=='uncertain' else 'active',False,job['chat'],op,origin='automatic')
             self.lib.run("delete from pending where mid=?",(job['mid'],))
+
+
+# Model-initiated memory maintenance. Every operation stays inside one scope;
+# protected records and destructive actions stay under the user's control.
+TOOL_NAMES=('search_memories','list_memories','read_memory','save_memory',
+            'update_memory','rename_memory','merge_memories','propose_memory_deletion')
+BASIS=('user_stated','inferred')
+TOOL_SCHEMAS=(
+ ('search_memories','Search saved memories in the current scope. Returns ranked matches with '
+  'stable id, topic, fact, status and provenance.',
+  dict(query=dict(type='string',description='Subject terms to search for'),
+       limit=dict(type='integer',description='Maximum results, 1-20, default 5'))),
+ ('list_memories','Browse saved memories page by page, ordered by stable id.',
+  dict(offset=dict(type='integer',description='Skip this many records, default 0'),
+       limit=dict(type='integer',description='Page size, 1-20, default 10'),
+       include_deleted=dict(type='boolean',description='Also include deleted tombstones, default false'))),
+ ('read_memory','Read one memory record fully, including provenance and revision count.',
+  dict(id=dict(type='integer',description='Stable memory id'))),
+ ('save_memory','Save a new memory, or update the fact of an existing topic. Only facts the user '
+  'actually stated or a clearly marked inference; never secrets. Protected topics cannot be changed.',
+  dict(topic=dict(type='string',description='Short stable topic name'),
+       fact=dict(type='string',description='The durable fact to store'),
+       basis=dict(type='string',enum=['user_stated','inferred'],
+                  description='user_stated for something the user said; inferred for your own interpretation'),
+       quote=dict(type='string',description='Verbatim user words; required when basis is user_stated'))),
+ ('update_memory','Replace the fact of one existing memory by its stable id.',
+  dict(id=dict(type='integer',description='Stable memory id'),
+       fact=dict(type='string',description='The corrected durable fact'),
+       basis=dict(type='string',enum=['user_stated','inferred']),
+       quote=dict(type='string',description='Verbatim user words; required when basis is user_stated'))),
+ ('rename_memory','Rename a memory topic without losing its stable id, history or provenance.',
+  dict(id=dict(type='integer',description='Stable memory id'),
+       topic=dict(type='string',description='The new topic name'))),
+ ('merge_memories','Merge duplicate or overlapping memories into one surviving record. Merged records '
+  'keep their audit history as tombstones.',
+  dict(keep=dict(type='integer',description='Stable id of the record to keep'),
+       merge=dict(type='array',items=dict(type='integer'),maxItems=5,
+                  description='Stable ids of the records to merge away'),
+       fact=dict(type='string',description='Merged fact; omit only when all records already match'),
+       basis=dict(type='string',enum=['user_stated','inferred']),
+       quote=dict(type='string',description='Verbatim user words; required when basis is user_stated'))),
+ ('propose_memory_deletion','Propose deleting one memory. This never removes data: the user must '
+  'approve the proposal in Settings → Memory. Protected records cannot be proposed.',
+  dict(id=dict(type='integer',description='Stable memory id'),
+       reason=dict(type='string',description='Why this memory should be deleted'))),
+)
+
+
+def _fact(value):
+    if not isinstance(value,str) or not value.strip() or len(value)>800 or SECRET.search(value) or PRIVATE.search(value):
+        raise ValueError("Provide a non-sensitive fact of at most 800 characters")
+    return value
+
+
+def _basis(basis,quote,user_text):
+    if basis not in BASIS:
+        raise ValueError("basis must be user_stated or inferred")
+    if basis=='user_stated':
+        if not isinstance(quote,str) or len(quote.strip())<2:
+            raise ValueError("user_stated requires the verbatim user quote")
+        if not user_text or quote not in user_text:
+            raise ValueError("user_stated requires a verbatim quote copied from the user's current message")
+    return dict(basis=basis,quote=quote if basis=='user_stated' else None)
+
+
+class MemoryTools:
+    """Bounded, scope-fixed memory tools for one chat request."""
+
+    def __init__(self,lib,scope):
+        self.lib=lib
+        self.scope=int(scope) or 0
+
+    def scope_label(self):
+        return 'global' if not self.scope else f'project:{self.scope}'
+
+    def tools(self):
+        result=[]
+        for name,description,fields in TOOL_SCHEMAS:
+            props={k:dict(v) for k,v in fields.items()}
+            required=[k for k,v in fields.items() if k not in ('limit','offset','include_deleted','fact','quote','basis')]
+            if name in ('save_memory','update_memory'):
+                required+=['fact','basis']
+            if name=='merge_memories':
+                required+=['basis']
+            result.append(dict(type='function',function=dict(
+                name=name,description=description+' Scope: '+self.scope_label()+'.',
+                parameters=dict(type='object',properties=props,required=required,additionalProperties=False))))
+        return result
+
+    def execute(self,name,args,user_text=None):
+        if name not in TOOL_NAMES:
+            raise ValueError("Unknown memory tool")
+        if not isinstance(args,dict):
+            raise ValueError("Expected a JSON object")
+        handler=getattr(self,'do_'+name)
+        # Each call gets its own connection; the library connection is thread-bound.
+        with self.lib.import_writer() as writer:
+            view=_ThreadView(writer.db)
+            result=handler(view,args,user_text)
+        return dict(operation=name,scope=self.scope_label(),**result)
+
+    def _row(self,view,mid):
+        return view.one("select * from memories where id=? and scope=?",mid,self.scope)
+
+    @staticmethod
+    def _active(row):
+        if row['status']=='deleted':
+            raise ValueError("Memory is deleted; history remains readable")
+
+    @staticmethod
+    def _public(row):
+        return dict(id=row['id'],topic=row['topic'],fact=row['fact'],status=row['status'],
+                    protected=bool(row['protected']),updated=row['updated'])
+
+    def _revisions(self,view,mid):
+        return view.rows("select id,reason,origin,detail,record from revisions where mid=? order by id desc",mid)
+
+    def do_search_memories(self,view,args,user_text):
+        query=args.get('query')
+        limit=args.get('limit',5)
+        if not isinstance(query,str) or not query.strip():
+            raise ValueError("Provide search terms")
+        if type(limit) is not int or not 1<=limit<=20:
+            raise ValueError("limit must be 1-20")
+        keys=words(query)
+        if not keys:
+            return dict(results=[])
+        def score(row):
+            return len(keys & words(row['topic']+' '+row['fact']))
+        rows=[r for r in view.rows("select * from memories where scope=? and status!='deleted'",self.scope)
+              if score(r)]
+        rows.sort(key=score,reverse=True)
+        return dict(query=query,total=len(rows),
+                    results=[self._public(r) for r in rows[:limit]])
+
+    def do_list_memories(self,view,args,user_text):
+        offset=args.get('offset',0)
+        limit=args.get('limit',10)
+        include=args.get('include_deleted',False)
+        if type(offset) is not int or offset<0 or type(limit) is not int or not 1<=limit<=20:
+            raise ValueError("Invalid pagination")
+        if type(include) is not bool:
+            raise ValueError("include_deleted must be a boolean")
+        clause="where scope=?" if include else "where scope=? and status!='deleted'"
+        rows=view.rows(f"select * from memories {clause} order by id limit ? offset ?",
+                       self.scope,limit,offset)
+        total=view.one("select count(*) as n from memories "+clause,self.scope)['n']
+        return dict(offset=offset,limit=limit,total=total,
+                    results=[self._public(r) for r in rows])
+
+    def do_read_memory(self,view,args,user_text):
+        mid=args.get('id')
+        if type(mid) is not int:
+            raise ValueError("Provide the memory id")
+        row=self._row(view,mid)
+        history=self._revisions(view,mid)
+        return dict(record=self._public(row),fact_full=row['fact'],protected=bool(row['protected']),
+                    created=row['created'],revisions=len(history),
+                    recent=[dict(reason=r['reason'],origin=r['origin'],
+                                 detail=json.loads(r['detail']) if r['detail'] else None)
+                            for r in history[:5]])
+
+    def do_save_memory(self,view,args,user_text):
+        topic=topic_key(args.get('topic'))
+        fact=_fact(args.get('fact'))
+        evidence=_basis(args.get('basis'),args.get('quote'),user_text)
+        with view.db:
+            row=view.run("select * from memories where scope=? and topic=?",(self.scope,topic)).fetchone()
+            if row and row['protected']:
+                raise ValueError("That topic is protected by the user")
+            if row and row['status']!='deleted' and row['fact']==fact:
+                return dict(id=row['id'],topic=topic,unchanged=True)
+            mid=write_record(view,self.scope,topic,fact,'active',bool(row and row['protected']),
+                             row['source'] if row else None,'set',origin='model',detail=evidence)
+            return dict(id=mid,topic=topic,created=not bool(row))
+
+    def do_update_memory(self,view,args,user_text):
+        mid=args.get('id')
+        if type(mid) is not int:
+            raise ValueError("Provide the memory id")
+        fact=_fact(args.get('fact'))
+        evidence=_basis(args.get('basis'),args.get('quote'),user_text)
+        with view.db:
+            row=self._row(view,mid)
+            self._active(row)
+            if row['protected']:
+                raise ValueError("This memory is protected by the user")
+            write_record(view,self.scope,row['topic'],fact,row['status'],row['protected'],row['source'],
+                         'update',origin='model',detail=evidence)
+            return dict(id=mid,topic=row['topic'],updated=True)
+
+    def do_rename_memory(self,view,args,user_text):
+        mid=args.get('id')
+        topic=topic_key(args.get('topic'))
+        if type(mid) is not int:
+            raise ValueError("Provide the memory id")
+        with view.db:
+            row=self._row(view,mid)
+            self._active(row)
+            if row['protected']:
+                raise ValueError("This memory is protected by the user")
+            if topic!=row['topic'] and view.run(
+                    "select 1 from memories where scope=? and topic=? and id!=?",(self.scope,topic,mid)).fetchone():
+                raise ValueError("That topic already exists in this scope")
+            if topic!=row['topic']:
+                # Update in place: the stable id, creation time and history survive the rename.
+                view.run("update memories set topic=?,updated=? where id=? and scope=? and status!='deleted'",
+                         (topic,time.time(),mid,self.scope))
+                record=dict(view.one("select * from memories where id=? and scope=?",mid,self.scope))
+                view.run("insert into revisions(scope,topic,record,reason,mid,origin,detail) values(?,?,?,?,?,?,?)",
+                         (self.scope,topic,json.dumps(record),'rename',mid,'model',
+                          json.dumps(dict(previous=row['topic']))))
+            return dict(id=mid,topic=topic,renamed_from=row['topic'])
+
+    def do_merge_memories(self,view,args,user_text):
+        keep=args.get('keep')
+        merged=args.get('merge')
+        if type(keep) is not int or not isinstance(merged,list) or not 1<=len(merged)<=5:
+            raise ValueError("Provide keep and 1-5 ids to merge")
+        if len(set(merged))!=len(merged) or keep in merged:
+            raise ValueError("Merged ids must be distinct and exclude the survivor")
+        evidence=None
+        with view.db:
+            survivor=self._row(view,keep)
+            targets=[self._row(view,mid) for mid in merged]
+            for row in [survivor,*targets]:
+                self._active(row)
+                if row['protected']:
+                    raise ValueError("Protected memories cannot be merged by tools")
+            fact=args.get('fact')
+            if fact is None:
+                if any(r['fact'].casefold()!=survivor['fact'].casefold() for r in targets):
+                    raise ValueError("Provide the merged fact when records differ")
+                fact=survivor['fact']
+            else:
+                fact=_fact(fact)
+                evidence=_basis(args.get('basis'),args.get('quote'),user_text)
+            for row in targets:
+                write_record(view,self.scope,row['topic'],'','deleted',row['protected'],row['source'],
+                             'merge',origin='model',detail=dict(merged_into=keep))
+            write_record(view,self.scope,survivor['topic'],fact,survivor['status'],survivor['protected'],
+                         survivor['source'],'merge',origin='model',
+                         detail=dict(merged=[r['id'] for r in targets],**(evidence or {})))
+            return dict(id=keep,topic=survivor['topic'],fact=fact,merged=[r['id'] for r in targets])
+
+    def do_propose_memory_deletion(self,view,args,user_text):
+        mid=args.get('id')
+        reason=args.get('reason')
+        if type(mid) is not int:
+            raise ValueError("Provide the memory id")
+        if not isinstance(reason,str) or len(reason.strip())>500:
+            raise ValueError("Provide a short reason for the user to review")
+        with view.db:
+            row=self._row(view,mid)
+            self._active(row)
+            if row['protected']:
+                raise ValueError("Protected memories can only be deleted by the user")
+            if view.run("select 1 from memory_deletions where mid=? and status='pending'",(mid,)).fetchone():
+                return dict(id=mid,already_proposed=True)
+            view.run("insert into memory_deletions(mid,scope,reason,created) values(?,?,?,?)",
+                     (mid,self.scope,reason.strip(),time.time()))
+            return dict(id=mid,proposed=True,
+                        note="Deletion proposed. The user must approve it in Settings → Memory; the record is untouched until then.")

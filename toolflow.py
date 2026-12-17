@@ -2,6 +2,8 @@
 import json
 import re
 
+import memory
+
 MAX_CALLS=8
 MAX_ROUNDS=5
 
@@ -71,10 +73,11 @@ def unique_object(pairs):
 
 
 class Session:
-    def __init__(self,access,cancel,conversations=None):
+    def __init__(self,access,cancel,conversations=None,memories=None):
         self.access=access
         self.cancel=cancel
         self.conversations=conversations
+        self.memories=memories
         self.seen=set()
         self.rounds=0
         self.activity=[]
@@ -118,6 +121,12 @@ class Session:
                     if not self.conversations:
                         raise ValueError("Tool not authorized")
                     result=self.conversations(str(args.get('query','')),6)
+                elif name in memory.TOOL_NAMES:
+                    if not self.memories:
+                        raise ValueError("Tool not authorized")
+                    user_text=next((m['content'] for m in reversed(messages)
+                                    if m['role']=='user' and isinstance(m['content'],str)),None)
+                    result=self.memories(name,args,user_text)
                 else:
                     if not self.access or name not in {t['function']['name'] for t in self.access.tools()}:
                         raise ValueError("Tool not authorized")
@@ -127,6 +136,15 @@ class Session:
             except (OSError,ValueError,TypeError) as exc:
                 status='Denied or failed · '+str(exc)[:220]
                 data=dict(error=status)
-            path=args.get('path','') if args else ''
+            path=''
+            if args:
+                if args.get('path'):
+                    path=str(args['path'])
+                elif type(args.get('id')) is int:
+                    path=f"#{args['id']}"
+                elif isinstance(args.get('topic'),str):
+                    path=args['topic']
+                elif isinstance(args.get('query'),str):
+                    path=args['query']
             self.activity.append(f"{name} · {str(path)[:240]} · {status}")
             messages.append(dict(role='tool',tool_call_id=call['id'],content=json.dumps(data,ensure_ascii=False)))

@@ -48,6 +48,7 @@ class Runtime(QObject):
                     owned=self.manager.owned(),memoryStatus=self.memoryStatus,
                     waiting=self.lib.one('select count(*) from pending where attempts<3')[0],
                     legacy=self.lib.one('select count(*) from pending where attempts>=3 and mid not in (select mid from memory_issues)')[0],
+                    deletions=self.lib.one('select count(*) from memory_deletions where status=?','pending')[0],
                     issue=f"Message {latest[0]} · {latest[1]}" if latest else '',
                     failed=self.lib.one('select count(*) from pending where attempts>=3')[0])
 
@@ -55,10 +56,22 @@ class Runtime(QObject):
     def facts(self,scope):
         return [r for r in self.lib.memory.rows(scope) if r['status']!='deleted']
 
-    @Slot(int,str,result='QVariantList')
-    def revisions(self,scope,topic):
-        return [json.loads(row[0]) for row in self.lib.run(
-            'select record from revisions where scope=? and topic=? order by id desc',(scope,topic))]
+    @Slot(int,int,result='QVariantList')
+    def revisions(self,scope,mid):
+        """History for one stable memory id, including provenance and evidence detail."""
+        result=[]
+        for record,origin,detail in self.lib.run(
+                'select record,origin,detail from revisions where scope=? and mid=? order by id desc',
+                (scope,mid)):
+            row=json.loads(record)
+            row['origin']=origin or 'legacy'
+            row['detail']=json.loads(detail) if detail else None
+            result.append(row)
+        return result
+
+    @Slot(int,result='QVariantList')
+    def deletion_proposals(self,scope):
+        return self.lib.memory.pending_deletions(scope)
 
     def pause(self):
         self.idle.stop()
@@ -145,6 +158,8 @@ class Runtime(QObject):
         try:
             if op=='memory':
                 self.lib.memory.manual(a['scope'],a['topic'],a['fact'],a['action'])
+            elif op=='deletion':
+                self.lib.memory.resolve_deletion(a['id'],bool(a['approve']))
             elif op=='toggle':
                 self.pause()
                 self.lib.save(memory='on' if a['on'] else 'off')

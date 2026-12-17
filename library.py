@@ -86,6 +86,10 @@ class Library(ArchiveWriter):
                     documents.migrate(self.db)
                     self.run("pragma user_version=3")
             self.db.executescript(memory.BACKGROUND_SCHEMA)
+            if self.one("pragma user_version")[0]<4:
+                with self.db:
+                    memory.migrate(self.db)
+                    self.run("pragma user_version=4")
             self.memory=memory.Memory(self)
             self.run("pragma journal_mode=WAL")
             self.run("pragma synchronous=FULL")
@@ -103,7 +107,7 @@ class Library(ArchiveWriter):
     @staticmethod
     def validate(db):
         if (db.execute("pragma application_id").fetchone()[0] != 1280068949 or
-                db.execute("pragma user_version").fetchone()[0] not in (1,2,3)):
+                db.execute("pragma user_version").fetchone()[0] not in (1,2,3,4)):
             raise ValueError("Expected a LlmUi database")
 
     def one(self, sql, *args):
@@ -481,22 +485,37 @@ class Library(ArchiveWriter):
                 version=src.execute("pragma user_version").fetchone()[0]
                 if version>=2:
                     tables+=memory.TABLES
-                    if version==3 or src.execute("select 1 from sqlite_master where type='table' and name='sources'").fetchone():
+                    if version<4:
+                        # Legacy backups predate stable ids and deletion proposals.
+                        tables=tuple(t for t in tables if t!='memory_deletions')
+                    if version>=3 or src.execute("select 1 from sqlite_master where type='table' and name='sources'").fetchone():
                         tables+=('sources',)
-                        if version==3:
+                        if version>=3:
                             tables+=documents.TABLES
                 if src.execute("select 1 from sqlite_master where type='table' and name='project_descriptions'").fetchone():
                     tables+=('project_descriptions',)
                 for optional in ('memory_issues','title_jobs'):
                     if src.execute("select 1 from sqlite_master where type='table' and name=?", (optional,)).fetchone():
                         tables+=(optional,)
+                legacy={'memories':['scope','topic','fact','status','protected','source','created','updated'],
+                        'revisions':['id','scope','topic','record','reason']}
                 for table in tables:
+                    if version<4 and table in legacy:
+                        cols=[row[1] for row in src.execute(f"pragma table_info({table})")]
+                        if cols!=legacy[table]:
+                            raise ValueError("Unexpected backup schema")
+                        marks=','.join('?' for _ in legacy[table])
+                        rows=src.execute(f"select {','.join(legacy[table])} from {table}")
+                        self.db.executemany(f"insert into {table}({','.join(legacy[table])}) values({marks})",rows)
+                        continue
                     if src.execute("select sql from sqlite_master where name=?", (table,)).fetchone() != (
                             self.one("select sql from sqlite_master where name=?", table)[0],):
                         raise ValueError("Unexpected backup schema")
                     rows = src.execute(f"select * from {table}")
                     marks = ','.join('?' for _ in rows.description)
                     self.db.executemany(f"insert into {table} values({marks})", rows)
+                if version>=2 and version<4:
+                    memory.link_revisions(self.db)
                 self.run("update messages set status='interrupted' where status='streaming'")
                 documents.restore_index(self.db)
                 self.settings()

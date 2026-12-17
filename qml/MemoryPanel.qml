@@ -7,8 +7,9 @@ Sheet {
     panelWidth: 610
     property int scope: 0
     property var records: []
+    property var proposals: []
     property string editing: ""
-    function refresh() { records=control.facts(scope) }
+    function refresh() { records=control.facts(scope); proposals=control.deletion_proposals(scope) }
     function clear() { editing=""; topic.clear(); fact.text="" }
     onOpened: { scope=win.s.pid; clear(); refresh() }
     Connections {
@@ -33,6 +34,7 @@ Sheet {
             text: win.runtimeState.memoryStatus+"  ·  "+win.runtimeState.waiting+" pending"
                   +"  ·  "+(win.runtimeState.failed-win.runtimeState.legacy)+" rejected"
                   +(win.runtimeState.legacy ? "  ·  "+win.runtimeState.legacy+" legacy rejected" : "")
+                  +(win.runtimeState.deletions ? "  ·  "+win.runtimeState.deletions+" deletion proposal(s)" : "")
                   +(win.runtimeState.issue ? "\n"+win.runtimeState.issue : "")
         }
         RowLayout {
@@ -56,14 +58,17 @@ Sheet {
                 RowLayout {
                     width: parent.width
                     Btn {
-                        text: modelData.topic+"   ·   "+(modelData.protected ? "protected" : modelData.status)
+                        text: "#"+modelData.id+"  "+modelData.topic+"   ·   "+(modelData.protected ? "protected" : modelData.status)
+                              +"   ·   "+(modelData.origin==="user" ? "user" : modelData.origin==="model" ? "Qwen" : modelData.origin==="automatic" ? "automatic" : "legacy")
                         hint: "Edit memory"; alignLeft: true; Layout.fillWidth: true
                         onClicked: {page.editing=modelData.topic;topic.text=modelData.topic;fact.text=modelData.fact}
                     }
                     Btn {
                         text: "History"; typeSize: win.t.size-2*win.zoom
-                        onClicked: win.readText(modelData.topic,control.revisions(page.scope,modelData.topic).map(
-                            r=>new Date(r.updated*1000).toLocaleString()+" · "+r.status+" · "+(r.source ? "Chat "+r.source : "Manual")+"\n"+r.fact).join("\n\n"))
+                        onClicked: win.readText("#"+modelData.id,control.revisions(page.scope,modelData.id).map(
+                            r=>new Date(r.updated*1000).toLocaleString()+" · "+r.status+" · "
+                              +(r.origin==="user" ? "User" : r.origin==="model" ? "Qwen" : r.origin==="automatic" ? "Automatic" : "Legacy")
+                              +(r.detail && r.detail.basis ? " · "+r.detail.basis : "")+"\n"+r.fact).join("\n\n"))
                     }
                     Btn {
                         text: "Delete"; ink: win.t.danger; typeSize: win.t.size-2*win.zoom
@@ -72,6 +77,31 @@ Sheet {
                 }
                 Caption { width: parent.width; text: modelData.fact; color: win.t.muted; leftPadding: win.t.padding }
                 Item { width: 1; height: win.t.gap }
+            }
+        }
+        Column {
+            visible: page.proposals.length>0
+            width: parent.width
+            Caption { text: "Deletion proposals (your approval required)"; color: win.t.muted; font.pixelSize: win.t.size-2*win.zoom }
+            Repeater {
+                model: page.proposals
+                delegate: RowLayout {
+                    required property var modelData
+                    width: parent.width
+                    Caption {
+                        text: "#"+modelData.mid+" "+modelData.topic+" · "+modelData.reason
+                        Layout.fillWidth: true; wrapMode: Text.Wrap
+                        font.pixelSize: win.t.size-2*win.zoom
+                    }
+                    Btn {
+                        text: "Approve"; ink: win.t.danger; typeSize: win.t.size-2*win.zoom
+                        onClicked: if (control.action("deletion",{id:modelData.id,approve:true})) page.refresh()
+                    }
+                    Btn {
+                        text: "Keep"; typeSize: win.t.size-2*win.zoom
+                        onClicked: if (control.action("deletion",{id:modelData.id,approve:false})) page.refresh()
+                    }
+                }
             }
         }
         Field { id: topic; Layout.fillWidth: true; readOnly: !!page.editing; placeholderText: "Topic" }

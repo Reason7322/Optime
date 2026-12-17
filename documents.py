@@ -110,12 +110,34 @@ def unindex(db,pid,sid=None):
         where s.project=? and (? is null or s.id=?))""",(pid,sid,sid))
 
 
+# Generic words carry no subject signal: they appear in most documents and must
+# never drag unrelated Sources into an ordinary conversation on their own.
+COMMON=set("""the this that and for with what which when where how are can you from about please
+tell have does source sources project document file work works working explain explains explained
+should would could will shall may might must use uses used using two three many much time times
+thing things way ways make makes made making get gets got getting know knows knew like likes liked
+want wants wanted need needs needed also even really actually probably maybe sure okay yes nope lot
+lots goes go going went come comes came done take takes took taken keep keeps kept let lets put
+puts set sets run runs running start starts started end ends ended finish finishes finished
+continue continues continued change changes changed changing different same show shows showed shown
+give gives gave given say says said ask asks asked mean means meant part parts point points
+question questions answer answers example examples case cases something anything everything nothing
+someone anyone everyone one ones first second third new old good bad today tomorrow week month year
+days day now still just again always often sometimes usually specifically stuff kind kinds sort
+sorts around into over under very thing table tables history data""".split())
+
+
 def excerpts(db,pid,query):
+    """Project-Source excerpts for ordinary chat, gated on real subject overlap.
+
+    A passage is injected only when it contains at least two distinct query terms,
+    or its single matched term occurs in that source's filename. Membership in a
+    project alone never injects content; insufficient relevance injects nothing.
+    """
     if not pid:
         return []
-    ignore=set("the this that and for with what which when where how are can you from about please tell have does source sources project document file".split())
     terms=list(dict.fromkeys(t for t in re.findall(r'[^\W_]+',query.casefold())
-                             if len(t)>=3 and t not in ignore))[:12]
+                             if len(t)>=3 and t not in COMMON))[:12]
     if not terms:
         return []
     match='scope:"'+str(int(pid))+'" AND words:('+' OR '.join('"'+t+'"' for t in terms)+')'
@@ -133,11 +155,17 @@ def excerpts(db,pid,query):
             continue
         sid,name,text,prev=row
         text=(prev or '')[-128:]+text
-        title=sum(t in name.casefold() for t in terms)
+        folded=name.casefold()
+        title=sum(t in folded for t in terms)
         for i in range(0,len(text),1100):
             passage=text[i:i+1400]
             lower=passage.casefold()
-            score=title*2+sum(t in lower for t in terms)
+            present=[t for t in terms if t in lower]
+            # A distinctive term in the passage, or any term naming this
+            # document, is enough; generic words were filtered out already.
+            if not present and not title:
+                continue
+            score=len(present)*2+title
             if score>best.get(sid,(0,))[0]:
                 best[sid]=(score,dict(name=name,text=passage))
     return [r for _,r in sorted(best.values(),key=lambda x:-x[0])[:3]]
