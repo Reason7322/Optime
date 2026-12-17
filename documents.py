@@ -156,7 +156,16 @@ DOCUMENT=re.compile(
     r'chapters?|parts?|words?|contents?)\b|\.\w+\b',re.I)
 
 
-def select(db,pid,query,sid=0):
+DIRECT=re.compile(
+    r"^(?:(?:can|could|would|will) you )?(?:please )?(?:read(?: through)?|go through|"
+    r"analy[sz]e|review|summari[sz]e|inspect|study|examine|process) (.+)$",re.I)
+LOCATION=re.compile(
+    r" (?:from|in|under|on) (?:(?:the|my|our|this) )?(?:project(?:['’]s)? )?"
+    r"sources(?: tab| list| section)?$",re.I)
+GENERIC=re.compile(r"(?:(?:the|this|my|our|your|that) )?(?:project )?(?:document|file|source|paper|report|book|text)",re.I)
+
+
+def select(db,pid,query,sid=0,*,attached=False):
     """Explicit selection wins. Never guess between documents or projects."""
     if not sid and (not pid or not ACTION.search(query)):
         return None
@@ -166,19 +175,33 @@ def select(db,pid,query,sid=0):
         matches=[dict(r) for r in db.execute(sql+" and s.id=?",(pid,sid))]
     else:
         whole=WHOLE.search(query)
-        direct=re.match(r'^\s*(?:please\s+)?(?:read|analy[sz]e|review|summari[sz]e)\s+',query,re.I)
+        # Match the object of a direct request, not questions about a passage.
+        direct=DIRECT.fullmatch(' '.join(query.split()).rstrip(' !?.'))
         if not whole and not direct:
             return None
         rows=[dict(r) for r in db.execute(sql,(pid,))]
-        lower=query.casefold()
-        matches=[r for r in rows if re.search(r'(?<![\w.-])'+re.escape(r['name'].casefold())+r'(?![\w-])',lower)]
         if not whole:
-            if not matches or lower[direct.end():].strip(' "“”\'‘’!?.')!=matches[0]['name'].casefold():
+            obj=re.split(r',? (?:and|then) (?:summari[sz]e|explain|tell|list|give|answer|report|identify|analy[sz]e)\b',direct[1].casefold(),maxsplit=1)[0]
+            location=LOCATION.search(obj)
+            if attached and not location:
                 return None
-        if not matches and not DOCUMENT.search(query):
-            return None
-        if not matches and len(rows)==1 and not re.search(r'\w+\.\w+\b',query):
-            matches=rows
+            name=LOCATION.sub('',obj).strip(' "“”\'‘’`')
+            matches=[r for r in rows if r['name'].casefold()==name]
+            if not matches:
+                if not GENERIC.fullmatch(name):
+                    if location:
+                        raise ValueError("Check the document name in this project's Sources.")
+                    return None
+                if not rows and not location:
+                    return None
+                matches=rows
+        else:
+            lower=query.casefold()
+            matches=[r for r in rows if re.search(r'(?<![\w.-])'+re.escape(r['name'].casefold())+r'(?![\w-])',lower)]
+            if not matches and not DOCUMENT.search(query):
+                return None
+            if not matches and len(rows)==1 and not re.search(r'\w+\.\w+\b',query):
+                matches=rows
     if len(matches)!=1:
-        raise ValueError("Choose one document in Sources and select Analyze entire document.")
+        raise ValueError("Choose one document by including its exact filename in your message. Check this project's Sources for names.")
     return matches[0]

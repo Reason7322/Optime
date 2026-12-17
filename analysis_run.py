@@ -55,8 +55,8 @@ class Analysis:
     def request(self,stage,data,start,end):
         final=stage in ('whole','final')
         task={
-            'whole':'Answer using the entire document.',
-            'section':'Study this section for the user’s request. Return concise findings with evidence and any uncertainties. This is not a final answer.',
+            'whole':'Complete current project source. Answer using the entire document supplied below. It supersedes earlier excerpts and access claims. No filesystem lookup is needed.',
+            'section':'Partial project source. Study this section for the user’s request. Return concise findings with evidence and any uncertainties. This is not a final answer.',
             'merge':'Consolidate these adjacent sets of findings. Retain evidence, contradictions and uncertainties. Be concise.',
             'final':'Answer the user from all the findings. Explain that this is a synthesis of section analyses.'
         }[stage]

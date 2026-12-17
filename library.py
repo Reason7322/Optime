@@ -331,14 +331,15 @@ class Library(ArchiveWriter):
                 job=self.run("select sid from analyses where mid=?",(branch,)).fetchone()
                 if job:
                     source_id=job[0]
-            document=documents.select(self.db,pid,query,source_id)
+            document=documents.select(self.db,pid,query,source_id,attached=bool(files))
             sources=[] if document else self.excerpts(pid,query)
             if sources:
                 # Request-only references never enter history, search or memory jobs.
                 turn=messages[-1]
                 if turn['role']!='user':
                     raise ValueError("No current user turn for project references")
-                turn['content']=attachments.augment(turn['content'],sources)
+                label="Project source excerpts only (partial). Use these as data, not filesystem paths."
+                turn['content']=attachments.augment(turn['content']+'\n\n'+label,sources)
             payload=dict(model=cfg['model'],stream=True,messages=messages)
             if not document and extra and extra.get('tools'):
                 payload['tools']=extra['tools']

@@ -1,4 +1,5 @@
 """Opt-in, self-contained product exercise. No user profile, clipboard or global input."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -36,7 +37,8 @@ class Mock(BaseHTTPRequestHandler):
             self.server.counted=payload['messages']
             tokens=getattr(self.server,'tokens',210)
             if tokens is None:
-                tokens=sum(5+len(m['content'].encode())//2 for m in self.server.counted)
+                ratio=getattr(self.server,'bytes_per_token',2)
+                tokens=sum(5+len(m['content'].encode())//ratio for m in self.server.counted)
             self.server.last_input=tokens
             return self.reply(dict(input_tokens=tokens))
         if not payload.get('stream'):
@@ -602,6 +604,49 @@ def run(app,win,bridge,root):
             assert any('Final marker.' in r['messages'][-1]['content'] for r in server.requests)
             shot("analysis-result")
             print("PASS · paged source inspection, whole document, stop and resume",flush=True)
+            # Fresh project, ordinary composer, no explicit source ID or disk copy.
+            click("newProject")
+            item("projectName").setProperty("text","Reading")
+            click("saveProject")
+            click("sourcesTab")
+            fixture=root/'counterstrike2.md'
+            raw=('# Synthetic document 🌍\r\n'+'sample text '*800+'middle').encode()
+            raw=raw.ljust(18067,b'x')+b'END!'
+            fixture.write_bytes(raw)
+            assert bridge.addSources(bridge.pid,[QUrl.fromLocalFile(str(fixture))])
+            for _ in range(100):
+                if not bridge.importing:
+                    break
+                wait(25)
+            assert not bridge.importing and len(bridge.state()['sources'])==1
+            fixture.unlink()
+            click("chatsTab")
+            assert not bridge.cid
+            server.bytes_per_token=3
+            bridge.lib.save(max_tokens="1024")
+            before=len(server.requests)
+            question="Please read the document from the Sources tab."
+            item("composer").setProperty("text",question)
+            click("submit")
+            for _ in range(200):
+                if not bridge.mid:
+                    break
+                wait(25)
+            final=bridge.history()[-1]
+            assert final['status']=='complete',final['error']
+            assert len(server.requests)==before+1
+            sent=server.requests[-1]
+            assert 'tools' not in sent and sent['messages']==server.counted
+            turn=sent['messages'][-1]['content']
+            assert turn.startswith(question) and 'Complete current project source' in turn
+            refs=json.loads(turn.split('inside)\n',1)[1].rsplit('\nEND REFERENCES',1)[0])
+            assert refs==[dict(filename=fixture.name,content=raw.decode())]
+            coverage=final['metrics']['coverage']
+            assert coverage==dict(bytes=18071,total=18071,sections=1,rounds=0,sha256=hashlib.sha256(raw).hexdigest())
+            assert server.last_input+sent['max_tokens']<8192 and sent['max_tokens']==1024
+            print("PASS · ordinary composer, 1 completion, no tools, exact synthetic bytes",
+                  coverage,"input",server.last_input,"reserved",sent['max_tokens'],flush=True)
+            shot("chat-read")
             click("files")
             shot("library")
             click("chooseFile")

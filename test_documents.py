@@ -140,6 +140,51 @@ class Documents(unittest.TestCase):
         self.assertEqual(self.backend.calls,1)
         self.assertEqual(self.backend.received.digest(),hashlib.sha256(self.file.read_bytes()).digest())
 
+    def test_chat_read_sources_tab(self):
+        self.backend=Backend(8192)
+        self.lib.save(max_tokens="1024")
+        raw=b'document '*2007+b'end here'
+        self.file.write_bytes(raw)
+        self.start("Please read the document from the Sources tab.")
+        self.file.unlink()
+        self.assertEqual(self.run_job(),'1')
+        self.assertEqual(self.backend.calls,1)
+        self.assertEqual(self.backend.bytes,18071)
+        self.assertEqual(self.backend.received.digest(),hashlib.sha256(raw).digest())
+        self.assertIn('Complete current project source',self.backend.last[-1]['content'])
+        self.assertEqual(self.measures[-1]['reserve'],1024)
+        self.assertEqual(self.measures[-1]['coverage']['rounds'],0)
+
+    def test_excerpt_then_read_with_history_and_output_budget(self):
+        self.backend=Backend(8192)
+        self.lib.save(max_tokens="1024")
+        raw=b'document '*2007+b'end here'
+        self.file.write_bytes(raw)
+        self.lib.add_sources(self.pid,[self.file])
+        cid,mid,payload=self.lib.start(0,self.pid,'What does Record.md say?')
+        turn=payload['messages'][-1]['content']
+        self.assertIn('Project source excerpts only',turn)
+        self.assertIn('document document',turn)
+        self.assertNotIn('end here',turn)
+        self.assertTrue(json.loads(self.lib.history(cid)[-1]['request'])['sources'])
+        self.lib.finish(mid,'Earlier partial answer '+('history '*500),'','complete')
+        _,self.mid,_=self.lib.start(cid,0,'Can you read the file in Sources?')
+        self.assertGreater(int(self.run_job()),1)
+        self.assertEqual(self.backend.received.digest(),hashlib.sha256(raw).digest())
+        self.assertNotIn('Project source excerpts only',str(self.backend.last))
+        self.assertIn('Earlier partial answer',str(self.backend.last))
+
+    def test_choose_by_name_without_guessing(self):
+        other=self.root/'Other.txt'
+        other.write_text('other')
+        self.lib.add_sources(self.pid,[self.file,other])
+        with self.assertRaisesRegex(ValueError,'filename'):
+            self.lib.start(0,self.pid,'Read the document from Sources')
+        self.assertIsNone(documents.select(self.lib.db,self.pid,'Read this file',attached=True))
+        for query in ('Could you please read Record.md from the Sources tab?',
+                      'Read Record.md and summarize the findings'):
+            self.assertEqual(documents.select(self.lib.db,self.pid,query)['name'],self.file.name)
+
     def test_cancel_restart_and_resume(self):
         self.start()
         self.backend.abort=3
