@@ -56,6 +56,9 @@ while read -r dep; do
 done <"$work/libs"
 cp documents.py analysis_run.py native.py workspace.py contextfiles.py toolflow.py attachments.py metrics.py memory.py models.py runtime.py main.py appearance.py library.py bridge.py client.py archive.py smoke.py "$usr/app/"
 rsync -rltp --exclude=__pycache__ qml "$usr/app/"
+cp -r fonts "$usr/app/"
+mkdir -p "$usr/share/licenses/ibm-plex"
+cp fonts/LICENSE-IBMPlex-Sans.txt fonts/LICENSE-IBMPlex-Mono.txt fonts/README.md "$usr/share/licenses/ibm-plex/"
 mkdir -p dist
 out=$work/Optime-x86_64.AppImage
 head -c 944632 "$tool" >"$work/runtime"

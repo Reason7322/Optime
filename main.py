@@ -7,6 +7,7 @@ os.environ['QT_QUICK_CONTROLS_STYLE']='Basic'
 from PySide6.QtCore import QUrl, QStandardPaths, QCoreApplication, Qt
 from PySide6.QtQuick import QQuickWindow  # register concrete QML window binding
 from PySide6.QtQml import QQmlApplicationEngine
+from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import QApplication, QMessageBox
 import appearance
 import native
@@ -39,6 +40,10 @@ def main():
     # only user-facing branding says Optime.
     app.setApplicationName("LlmUi")
     app.setDesktopFileName("LlmUi")
+    # Bundled OFL fonts keep typography identical on every host.
+    fonts=Path(__file__).resolve().parent/'fonts'
+    for path in sorted(fonts.glob('*.ttf')):
+        QFontDatabase.addApplicationFont(str(path))
     if args.smoke:
         args.smoke.mkdir(mode=0o700,parents=True,exist_ok=False)
         import models

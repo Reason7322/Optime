@@ -25,6 +25,8 @@ ApplicationWindow {
     property var runtimeState: control.info()
     property var usage: ({label:"Context",details:"Send a message to measure the effective request.",stats:{},warning:0})
     property string documentStatus: ""
+    property string activityPhase: ""
+    property string activityText: ""
     property var attachedFiles: api.attached()
     property alias memories: memoryPanel
     property alias modelsPage: modelsPanel
@@ -176,6 +178,7 @@ ApplicationWindow {
         function onDocumentProgress(text) { win.documentStatus=text }
         function onContextChanged(data) { win.usage=data }
         function onProgress(body,reason) { win.answer=body; win.thought=reason }
+        function onActivity(phase,detail) { win.activityPhase=phase; win.activityText=detail }
         function onNotice(message) { win.notify(message) }
         function onToolActivity(activity) { if (workspaceSheet.opened) workspaceSheet.refresh() }
     }

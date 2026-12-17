@@ -42,8 +42,13 @@ Column {
             onClicked: win.readText(modelData.name,modelData.text)
         }
     }
+    Activity {
+        visible: message.live && !message.body
+        statusText: win.activityText || "Working…"
+        pulsing: win.activityPhase!=="generating"
+    }
     Rectangle {
-        visible: (message.user && !!message.body) || message.live
+        visible: (message.user && !!message.body) || (message.live && !!message.body)
         anchors.right: parent.right
         width: message.user ? Math.min(parent.width*0.84,plain.implicitWidth+win.t.padding*2.6) : parent.width
         height: plain.contentHeight+win.t.padding*1.7
@@ -53,7 +58,7 @@ Column {
             id: plain
             anchors.centerIn: parent
             width: parent.width-(message.user ? win.t.padding*2.6 : 0)
-            text: parent.visible ? message.body || win.documentStatus || "●" : ""
+            text: parent.visible ? message.body : ""
             textFormat: TextEdit.PlainText
             selectByMouse: true
             readOnly: true

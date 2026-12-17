@@ -26,6 +26,12 @@ CONVERSATION_TOOL=dict(type='function',function=dict(
         query=dict(type='string',description='Subject terms of the discussion')),
         required=['query'],additionalProperties=False)))
 
+# Human-readable activity labels for workspace tools; unknown names fall back
+# to the raw identifier.
+TOOL_LABELS=dict(read_file='Reading files',write_file='Writing files',
+                 edit_file='Editing files',search_files='Searching files',
+                 list_directory='Listing folders',search_conversations='Searching conversations')
+
 
 class Bridge(QObject):
     changed = Signal(bool)
@@ -35,6 +41,7 @@ class Bridge(QObject):
     notice = Signal(str)
     progress = Signal(str,str)
     documentProgress = Signal(str)
+    activity = Signal(str,str)
     sourceFinished = Signal(str)
     discovered = Signal(str,list)
     received = Signal(str,str,str)
@@ -271,12 +278,15 @@ class Bridge(QObject):
         result=''
         try:
             with self.lib.import_writer() as writer:
-                task=analysis_run.Analysis(writer.db,mid,cfg,cancel,self.documentProgress.emit,self.measurement.emit)
+                task=analysis_run.Analysis(writer.db,mid,cfg,cancel,
+                    lambda text:self.documentProgress.emit(text),self.measurement.emit,
+                    lambda stage,detail:self.activity.emit(stage,detail))
                 result=task.run()
             end='DONE'
         except Exception as exc:
             end="Document analysis incomplete · "+(str(exc) or "Missing document data")
         self.documentProgress.emit("")
+        self.activity.emit('','')
         self.received.emit(result if not cancel.is_set() else '','',end)
 
     @Slot(str,'QVariantMap',result=bool)
@@ -384,6 +394,7 @@ class Bridge(QObject):
                 self.pid = (l.one("select project from chats where id=?",item)[0] or 0) if item else int(a.get('pid',0))
                 self.cid = item
                 self.limit = self.limits.get(item,60)
+                self.activity.emit('','')
                 last=l.run("select metrics from extras join messages on messages.id=extras.mid where chat=? and role='assistant' order by mid desc limit 1",(item,)).fetchone()
                 import json
                 self.measure(json.loads(last[0]) if last else {})
@@ -424,6 +435,7 @@ class Bridge(QObject):
                 self.toollog=[]
                 self.progress.emit('','')
                 self.cancel=threading.Event()
+                self.activity.emit('preparing','Preparing request')
                 if l.run("select 1 from analyses where mid=?",(self.mid,)).fetchone():
                     self.analysisWorker=threading.Thread(target=self.analyze,args=(self.mid,cfg,self.cancel))
                     self.analysisWorker.start()
@@ -512,6 +524,7 @@ class Bridge(QObject):
             # One completion per round; structured tool calls continue the same turn.
             final=False
             while True:
+                self.activity.emit('processing','Processing prompt')
                 stats=metrics.preflight(url,payload,cfg,cancel)
                 self.measurement.emit(stats.copy())
                 if stats['capacity'] and stats['input']+stats['reserve']>=stats['capacity']:
@@ -528,7 +541,14 @@ class Bridge(QObject):
                     payload['messages'].append(dict(role='user',content=toolflow.FINAL_NOTE))
                 calls=toolflow.Calls() if session else None
                 round_answer=''
+                state=''
                 for text,thought in client.stream(url,payload,cancel,observe,calls):
+                    if not state:
+                        state='thinking' if thought and not text.strip() else 'answering'
+                        self.activity.emit('generating','Thinking' if state=='thinking' else 'Generating response')
+                    elif state=='thinking' and text.strip():
+                        state='answering'
+                        self.activity.emit('generating','Generating response')
                     answer+=text
                     round_answer+=text
                     reason+=thought
@@ -547,6 +567,12 @@ class Bridge(QObject):
                 if final:
                     # Even a stray tool call ends the turn gracefully here.
                     break
+                names=[]
+                for call in complete:
+                    label=TOOL_LABELS.get(call['function']['name'],call['function']['name'])
+                    if label not in names:
+                        names.append(label)
+                self.activity.emit('tool','Running '+' · '.join(names))
                 if session.exhausted(len(complete)):
                     final=True
                     continue
@@ -590,6 +616,7 @@ class Bridge(QObject):
         self.reason+=reason
         self.progress.emit(self.body,self.reason)
         if end:
+            self.activity.emit('','')
             status='stopped' if self.cancel.is_set() else 'complete' if end=='DONE' else 'failed'
             self.persist(status,end if status=='failed' else '')
         elif time.monotonic()-self.saved>1 and not self.pending:

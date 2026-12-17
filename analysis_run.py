@@ -16,9 +16,12 @@ def digest(value):
 
 
 class Analysis:
-    def __init__(self,db,mid,cfg,cancel,progress,measure):
+    def __init__(self,db,mid,cfg,cancel,progress,measure,phase=None):
         self.db,self.mid,self.cfg=db,mid,cfg
         self.cancel,self.progress,self.measure=cancel,progress,measure
+        # Optional live-activity hook: phase(stage, detail). Reporting only;
+        # the processing pipeline below is unchanged.
+        self.phase=phase or (lambda stage,detail: None)
         row=db.execute("""select a.sid,a.size,a.sha,a.payload,s.name from analyses a
             join sources s on s.id=a.sid and s.project=a.project and s.size=a.size
             join source_info i on i.sid=s.id and i.sha=a.sha
@@ -180,6 +183,13 @@ class Analysis:
                     split=True
                     target=max(1,len(text)//2)
                 self.progress(f"Reading {self.name} · {start:,} of {self.size:,} bytes · section {seq+1}")
+                if stage=='whole':
+                    self.phase('processing',f"Processing {self.name}")
+                else:
+                    detail=f"Analyzing section {seq+1}"
+                    if start:
+                        detail+=f" · {start:,} of {self.size:,} bytes"
+                    self.phase('reading',detail)
                 result=self.complete(payload,stats)
                 stats.update(sectionSha256=digest(text),stage=stage)
                 self.save(0,seq,start,end,payload,result,stats)
@@ -218,6 +228,11 @@ class Analysis:
                     result=rows[0][3]
                     stats=dict(stage='carry')
                 else:
+                    if stage=='final':
+                        self.progress("Preparing final answer")
+                        self.phase('final','Preparing final answer')
+                    else:
+                        self.phase('consolidating',f"Consolidating findings · round {level+1}")
                     stats=self.count(payload)
                     result=self.complete(payload,stats)
                     stats['stage']=stage
@@ -230,6 +245,7 @@ class Analysis:
 
     def run(self):
         self.progress("Checking context · "+self.name)
+        self.phase('preparing','Preparing request')
         base=self.count(self.base)
         self.room=base['capacity']-base['input']
         if self.room<=0:

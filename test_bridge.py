@@ -124,10 +124,19 @@ class Integration(unittest.TestCase):
 
     def test_font_order_theme_overrides_and_glass_fallback(self):
         from unittest.mock import patch
-        with patch.object(appearance.QFontDatabase,'families',return_value=['Consolas','Fira Mono','Menlo']):
-            self.assertEqual(appearance.preferred_font().families(),['Fira Mono','Menlo','Consolas'])
+        # Bundled Plex wins when present; otherwise the first installed
+        # sans/mono family; empty database falls back to generic monospace.
+        with patch.object(appearance.QFontDatabase,'families',
+                          return_value=['IBM Plex Mono','DejaVu Sans','IBM Plex Sans']):
+            self.assertEqual(appearance.preferred_font().families(),['IBM Plex Sans'])
+            self.assertEqual(appearance.preferred_mono().families(),['IBM Plex Mono'])
+        with patch.object(appearance.QFontDatabase,'families',
+                          return_value=['Cantarell','JetBrains Mono']):
+            self.assertEqual(appearance.preferred_font().families(),['Cantarell'])
+            self.assertEqual(appearance.preferred_mono().families(),['JetBrains Mono'])
         with patch.object(appearance.QFontDatabase,'families',return_value=[]):
             self.assertEqual(appearance.preferred_font().families(),['monospace'])
+            self.assertEqual(appearance.preferred_mono().families(),['monospace'])
         a=self.api
         (a.theme_dir/'Type.json').write_text('{"font":"Sans Serif","mono":"Consolas"}')
         self.assertTrue(a.act('theme',dict(value='Type')))
@@ -140,6 +149,36 @@ class Integration(unittest.TestCase):
         self.assertEqual(b.state()['cfg']['theme'],'LiquidGlass')
         self.assertFalse(b.state()['glass'])
         self.assertEqual(b.state()['palette'],b.palettes['Dark'])
+
+    def test_activity_signal_tracks_real_stages(self):
+        import time
+        import contextfiles
+        from unittest.mock import patch
+        a=self.api
+        p=self.lib.project(0,'Activity','')
+        a.context=contextfiles.ContextFiles(self.root,home=self.root)
+        a.context.data=dict(roots=[],instructions=[])
+        self.lib.save(endpoint='http://127.0.0.1:9/v1',model='Mock')
+        seen=[]
+        a.activity.connect(lambda phase,detail: seen.append((phase,detail)))
+        def stream(url,payload,cancel,observe,calls=None):
+            yield '','planning'
+            yield 'hello',''
+        stats=dict(capacity=1000,source='manual',input=10,exact=True,reserve=5,warnings='75,90,95')
+        with patch('metrics.preflight',return_value=stats):
+            with patch('client.stream',stream):
+                self.assertTrue(a.act('send',dict(value='hi')))
+                for _ in range(600):
+                    QGuiApplication.processEvents()
+                    if not a.mid:
+                        break
+                    time.sleep(.005)
+        self.assertEqual(a.mid,0)
+        self.assertEqual([phase for phase,_ in seen],
+                         ['preparing','processing','generating','generating',''])
+        self.assertEqual(seen[2],('generating','Thinking'))
+        self.assertEqual(seen[3],('generating','Generating response'))
+        self.assertEqual(seen[-1],('',''))
 
     def test_delete_while_open_or_busy(self):
         a=self.api

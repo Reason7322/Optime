@@ -67,6 +67,7 @@ class Documents(unittest.TestCase):
         self.backend=Backend()
         self.events=[]
         self.measures=[]
+        self.phases=[]
 
     def restart(self):
         self.lib.close()
@@ -82,7 +83,8 @@ class Documents(unittest.TestCase):
         with patch('client.request_json',self.backend.request),patch('client.stream',self.backend.stream):
             with self.lib.import_writer() as writer:
                 return analysis_run.Analysis(writer.db,self.mid,self.lib.settings(),stop,
-                    self.events.append,self.measures.append).run()
+                    self.events.append,self.measures.append,
+                    lambda stage,detail:self.phases.append((stage,detail))).run()
 
     def test_large_roundtrip_index_and_every_byte_at_backend(self):
         # Split multibyte code points across page boundaries. No giant test string.
@@ -139,6 +141,24 @@ class Documents(unittest.TestCase):
         self.assertEqual(self.run_job(),'1')
         self.assertEqual(self.backend.calls,1)
         self.assertEqual(self.backend.received.digest(),hashlib.sha256(self.file.read_bytes()).digest())
+        # A single-pass document reports exactly preparing then processing.
+        self.assertEqual([phase for phase,_ in self.phases],['preparing','processing'])
+
+    def test_activity_phases_track_sections_and_consolidation(self):
+        # Tiny context forces several sections, then consolidation rounds.
+        self.start()
+        result=self.run_job()
+        stages=[phase for phase,_ in self.phases]
+        self.assertEqual(stages[0],'preparing')
+        self.assertIn(('reading','Analyzing section 1'),self.phases)
+        # Genuine byte coverage appears once sections are complete.
+        self.assertTrue(any(phase=='reading' and ' of ' in detail
+                            for phase,detail in self.phases))
+        self.assertIn('consolidating',stages)
+        self.assertIn('final',stages)
+        self.assertEqual(stages[-1],'final')
+        self.assertEqual(self.phases[-1],('final','Preparing final answer'))
+        self.assertEqual(int(result),self.backend.leaves)
 
     def test_chat_read_sources_tab(self):
         self.backend=Backend(8192)

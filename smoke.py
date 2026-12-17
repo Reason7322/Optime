@@ -207,12 +207,21 @@ def run(app,win,bridge,root):
             bridge.changed.emit(False)
             shot("home")
             wait(250)
-            # Ctrl+= zooms in and Ctrl+0 restores, both persisted.
+            # Ctrl+= zooms in and Ctrl+0 restores, both persisted. Wayland
+            # window activation is asynchronous, so activate and poll.
+            win.requestActivate()
+            wait(150)
             QTest.keyClick(win,Qt.Key_Equal,Qt.ControlModifier)
-            wait(650)
+            for _ in range(40):
+                if bridge.lib.settings()['zoom']=='1.100':
+                    break
+                wait(50)
             assert bridge.lib.settings()['zoom']=='1.100'
             QTest.keyClick(win,Qt.Key_0,Qt.ControlModifier)
-            wait(650)
+            for _ in range(40):
+                if bridge.lib.settings()['zoom']=='1.000':
+                    break
+                wait(50)
             assert bridge.lib.settings()['zoom']=='1.000'
             fake=root/'Mock profile.gguf'
             fake.write_bytes(b'GGUF')
@@ -290,6 +299,7 @@ def run(app,win,bridge,root):
             glass=bridge.state()['glass']
             frame=win.grabWindow()
             alpha=frame.pixelColor(frame.width()-40,frame.height()-45).alpha()
+            assert item("composer").property("font").family()=='IBM Plex Sans'
             print("LiquidGlass",glass,"surface alpha",alpha,"window format",win.format().alphaBufferSize(),
                   "font",item("composer").property("font").family(),flush=True)
             if glass:
@@ -334,6 +344,9 @@ def run(app,win,bridge,root):
             wait(80)
             corners("send-hovered","submit")
             print("PASS · Settings and Send corners, collapsed Advanced, filesystem access and project settings",flush=True)
+            # Capture every live-activity transition for later assertions.
+            activityPhases=[]
+            bridge.activity.connect(lambda phase,detail: activityPhases.append((phase,detail)))
             item("composer").forceActiveFocus()
             QTest.keyClick(win,Qt.Key_Return)
             wait(175)
@@ -341,6 +354,10 @@ def run(app,win,bridge,root):
             shot("stream")
             wait(520)
             assert not bridge.mid and bridge.lib.history(bridge.cid)[-1]['status']=='complete'
+            assert [phase for phase,_ in activityPhases][:3]==['preparing','processing','generating']
+            assert any(phase=='generating' and detail=='Thinking' for phase,detail in activityPhases)
+            assert any(phase=='generating' and detail=='Generating response' for phase,detail in activityPhases)
+            assert activityPhases[-1]==('',''),activityPhases[-3:]
             assert server.requests[0]['messages'][0]['role']=='system'
             assert server.requests[0]['messages'][0]['content'].startswith('Use metric units.')
             # The persisted effort selection must reach the wire, not just the UI.
@@ -474,6 +491,7 @@ def run(app,win,bridge,root):
             tool=[m for m in server.requests[n+1]['messages'] if m['role']=='tool']
             assert tool and 'Fixture: workspace tools work.' in tool[0]['content']
             assert bridge.toollog and bridge.toollog[0].startswith('read_file')
+            assert any(phase=='tool' and 'Reading files' in detail for phase,detail in activityPhases)
             print("PASS · workspace tool round, tool result returned to model, activity recorded",flush=True)
             # Tool budget exhaustion must recover gracefully, not collapse.
             server.force_tools=9
@@ -580,6 +598,11 @@ def run(app,win,bridge,root):
             assert "Final marker." in item("sourceContent").property("text")
             shot("document-preview")
             click("analyzeDocument")
+            # The live message must show real activity instead of freezing.
+            wait(300)
+            assert item("activity").property("visible")
+            assert item("activity").property("statusText")
+            shot("activity-analysis")
             for _ in range(120):
                 if bridge.lib.one("select count(*) from analysis_steps where mid=? and level=0",bridge.mid)[0]:
                     break
@@ -598,6 +621,8 @@ def run(app,win,bridge,root):
                 wait(25)
             final=bridge.history()[-1]
             assert final['status']=='complete',final['error']
+            assert 'final' in [phase for phase,_ in activityPhases]
+            assert activityPhases[-1]==('','')
             assert final['metrics']['coverage']['bytes']==20013
             assert final['metrics']['coverage']['sections']>1
             assert 'synthesis' in server.requests[-1]['messages'][-1]['content']
