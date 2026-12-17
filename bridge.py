@@ -1,3 +1,6 @@
+from functools import partial
+import analysis_run
+import documents
 import attachments
 import contextfiles
 import metrics
@@ -31,6 +34,8 @@ class Bridge(QObject):
     filesChanged = Signal(list)
     notice = Signal(str)
     progress = Signal(str,str)
+    documentProgress = Signal(str)
+    sourceFinished = Signal(str)
     discovered = Signal(str,list)
     received = Signal(str,str,str)
     imported = Signal(str)
@@ -56,6 +61,9 @@ class Bridge(QObject):
         self.pending = None
         self.received.connect(self.receive)
         self.saved = time.monotonic()
+        self.sourceCancel=None
+        self.analysisWorker=None
+        self.sourceFinished.connect(self.finishSources)
         self.importing = False
         self.imported.connect(self.after_import)
         self.context = contextfiles.ContextFiles(self.lib.path.parent)
@@ -100,7 +108,7 @@ class Bridge(QObject):
                     nav=nav, projects=projects, project=project, cid=self.cid,pid=self.pid,
                     chat=chat, overview=overview[:self.counts.get(self.pid,10)],
                     more=len(overview)>self.counts.get(self.pid,10),
-                    prompt=l.prompt(self.pid), busy=bool(self.mid), importing=self.importing,
+                    prompt=l.prompt(self.pid), busy=bool(self.mid), importing=self.importing, adding=self.sourceCancel is not None,
                     retry=bool(self.pending), older=count>self.limit)
 
     @Slot(result='QVariantList')
@@ -194,7 +202,8 @@ class Bridge(QObject):
                     self.notice.emit("Attachments may exceed remaining context · checked again on send")
             return True
         except Exception as exc:
-            self.notice.emit(f"Attachment rejected · {exc}")
+            hint=" Use a project’s Sources tab for large documents." if "per message" in str(exc) else ""
+            self.notice.emit(f"Attachment rejected · {exc}{hint}")
             return False
 
     @Slot(object)
@@ -203,7 +212,7 @@ class Bridge(QObject):
         self.stats=stats
         info=metrics.display(stats)
         self.contextChanged.emit(dict(info,stats=stats))
-        if self.mid and info['warning']>before:
+        if self.mid and not stats.get('documentPass') and info['warning']>before:
             self.notice.emit("Context warning · "+info['label']+" · click context to compact")
 
     @Slot(int,'QVariantList',result=bool)
@@ -211,20 +220,64 @@ class Bridge(QObject):
         try:
             if not pid or pid!=self.pid or self.cid:
                 raise ValueError("Open the project first")
-            self.lib.add_sources(pid,[self.localPath(QUrl(url)) for url in urls])
+            if self.importing or self.mid:
+                raise ValueError("Wait for the current operation")
+            paths=[self.localPath(QUrl(url)) for url in urls]
+            cancel=self.sourceCancel=threading.Event()
+            self.importing=True
             self.changed.emit(False)
+            self.documentProgress.emit("Adding sources…")
+            threading.Thread(target=self.ingestSources,args=(pid,paths,cancel)).start()
             return True
         except Exception as exc:
-            self.notice.emit("Source rejected · "+str(exc).replace("per message","per selection"))
+            self.notice.emit("Source rejected · "+str(exc))
             return False
 
-    @Slot(int,result=str)
-    def sourceText(self,sid):
+    def ingestSources(self,pid,paths,cancel):
+        last=0
+        def report(i,count,done,size):
+            nonlocal last
+            if cancel.is_set():
+                raise InterruptedError("Import cancelled")
+            if time.monotonic()-last>.12:
+                last=time.monotonic()
+                self.documentProgress.emit(f"Adding file {i} of {count} · {done*100//size}%")
         try:
-            return self.lib.one("select body from sources where project=? and id=?",self.pid,sid)[0]
+            with self.lib.import_writer() as writer:
+                documents.add(writer.db,pid,paths,report)
+            self.sourceFinished.emit("")
+        except Exception as exc:
+            self.sourceFinished.emit(str(exc))
+
+    @Slot(str)
+    def finishSources(self,error):
+        self.importing=False
+        self.sourceCancel=None
+        self.documentProgress.emit("")
+        self.changed.emit(False)
+        if error:
+            self.notice.emit("No sources added · "+error)
+
+    @Slot(int,int,result='QVariantMap')
+    def sourcePage(self,sid,page):
+        try:
+            return dict(self.lib.one("""select p.text,i.pages from sources s join source_pages p on p.sid=s.id
+                join source_info i on i.sid=s.id where s.project=? and s.id=? and p.page=?""",self.pid,sid,page))
         except ValueError as exc:
             self.notice.emit(str(exc))
-            return ""
+            return {}
+
+    def analyze(self,mid,cfg,cancel):
+        result=''
+        try:
+            with self.lib.import_writer() as writer:
+                task=analysis_run.Analysis(writer.db,mid,cfg,cancel,self.documentProgress.emit,self.measurement.emit)
+                result=task.run()
+            end='DONE'
+        except Exception as exc:
+            end="Document analysis incomplete · "+(str(exc) or "Missing document data")
+        self.documentProgress.emit("")
+        self.received.emit(result if not cancel.is_set() else '','',end)
 
     @Slot(str,'QVariantMap',result=bool)
     def act(self,op,a):
@@ -232,6 +285,11 @@ class Bridge(QObject):
             l = self.lib
             item = int(a.get('id',0))
             value = a.get('value','')
+            if self.sourceCancel is not None:
+                if op=='stop':
+                    self.sourceCancel.set()
+                    return True
+                raise ValueError("Finish or cancel the import first")
             if op=='remove':
                 self.files[self.draft_key()].pop(item)
                 self.filesChanged.emit(self.attached())
@@ -242,6 +300,9 @@ class Bridge(QObject):
                 return True
             if op=='close':
                 self.cancel.set()
+                if self.analysisWorker and self.analysisWorker.is_alive():
+                    self.notice.emit("Stopping document analysis. Close again when it stops.")
+                    return False
                 self.persist('stopped','')
                 return not self.pending
             if op=='stop':
@@ -341,25 +402,34 @@ class Bridge(QObject):
                     self.pid=0
                 if op=='move' and self.cid==item:
                     self.pid=value
-            elif op=='send':
+            elif op in ('send','resume'):
                 cfg = l.settings()
                 client.validate(cfg['endpoint'])
                 if self.runtime.working:
                     raise ValueError("Wait for model management to finish")
                 self.runtime.pause()
-                key=self.draft_key()
-                extra,access=self.workspace_request(self.pid,value)
-                self.cid,self.mid,payload = l.start(self.cid,self.pid,value,item,[] if item else self.files.get(key,[]),extra)
-                if not item:
-                    self.files.pop(key,None)
-                self.filesChanged.emit(self.attached())
+                if op=='resume':
+                    l.resume(self.cid,self.pid,item)
+                    self.mid=item
+                else:
+                    key=self.draft_key()
+                    extra,access=self.workspace_request(self.pid,value)
+                    self.cid,self.mid,payload=l.start(self.cid,self.pid,value,item,
+                        [] if item or a.get('source') else self.files.get(key,[]),extra,int(a.get('source',0)))
+                    if not item and not a.get("source"):
+                        self.files.pop(key,None)
+                    self.filesChanged.emit(self.attached())
                 self.measure({})
                 self.body=self.reason=''
                 self.toollog=[]
                 self.progress.emit('','')
                 self.cancel=threading.Event()
-                session=toolflow.Session(access,self.cancel,self.lib.search_conversations) if extra else None
-                threading.Thread(target=self.generate,args=(cfg,payload,self.cancel,session),daemon=True).start()
+                if l.run("select 1 from analyses where mid=?",(self.mid,)).fetchone():
+                    self.analysisWorker=threading.Thread(target=self.analyze,args=(self.mid,cfg,self.cancel))
+                    self.analysisWorker.start()
+                else:
+                    session=toolflow.Session(access,self.cancel,partial(self.lib.search_conversations,scope=self.pid)) if extra else None
+                    threading.Thread(target=self.generate,args=(cfg,payload,self.cancel,session),daemon=True).start()
             elif op=='export':
                 l.export(self.cid,value)
                 self.notice.emit("Conversation exported")
@@ -378,7 +448,7 @@ class Bridge(QObject):
                 threading.Thread(target=self.ingest,args=(value,)).start()
             else:
                 raise ValueError("Unknown action")
-            self.changed.emit(op in ("send","open","older","restore","deleteChat"))
+            self.changed.emit(op in ("send","resume","open","older","restore","deleteChat"))
             return True
         except Exception as exc:
             self.notice.emit(f"{op.capitalize()} failed · {exc}")

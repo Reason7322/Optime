@@ -34,7 +34,11 @@ class Mock(BaseHTTPRequestHandler):
         payload=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         if self.path.endswith('/input_tokens'):
             self.server.counted=payload['messages']
-            return self.reply(dict(input_tokens=getattr(self.server,'tokens',210)))
+            tokens=getattr(self.server,'tokens',210)
+            if tokens is None:
+                tokens=sum(5+len(m['content'].encode())//2 for m in self.server.counted)
+            self.server.last_input=tokens
+            return self.reply(dict(input_tokens=tokens))
         if not payload.get('stream'):
             self.server.maintenance.append(payload)
             body=json.loads(payload['messages'][1]['content'])['user']
@@ -85,7 +89,8 @@ class Mock(BaseHTTPRequestHandler):
                 return
             time.sleep(.10)
         try:
-            usage=dict(choices=[],usage=dict(prompt_tokens=210,completion_tokens=120),timings=dict(
+            self.wfile.write(b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n')
+            usage=dict(choices=[],usage=dict(prompt_tokens=self.server.last_input,completion_tokens=120),timings=dict(
                 predicted_n=120,predicted_ms=4000,predicted_per_second=30,prompt_n=175,prompt_ms=500,prompt_per_second=350))
             self.wfile.write(f"data: {json.dumps(usage)}\n\n".encode())
             self.wfile.write(b"data: [DONE]\n\n")
@@ -273,6 +278,11 @@ def run(app,win,bridge,root):
             doc=root/'Orbit notes.md'
             doc.write_text("Planets · sample orbit 47")
             assert bridge.addSources(bridge.pid,[QUrl.fromLocalFile(str(doc))])
+            for _ in range(100):
+                if not bridge.importing:
+                    break
+                wait(25)
+            assert not bridge.importing and bridge.state()['sources']
             doc.unlink()
             shot("sources")
             glass=bridge.state()['glass']
@@ -283,7 +293,7 @@ def run(app,win,bridge,root):
             if glass:
                 assert 0<alpha<255 and win.format().alphaBufferSize()>0
             click("source1")
-            assert item("editContent").property("text")=="Planets · sample orbit 47"
+            assert item("sourceContent").property("text")=="Planets · sample orbit 47"
             shot("inspect-source")
             QTest.keyClick(win,Qt.Key_Escape)
             wait(100)
@@ -552,6 +562,46 @@ def run(app,win,bridge,root):
             print("PASS · angle and pixel wheel, navigation, older messages, Add sources picker opened",flush=True)
             QMetaObject.invokeMethod(item("sourcePicker"),"close")
             wait(150)
+            server.force_tools=0
+            server.tokens=None
+            full=root/'Complete.md'
+            full.write_text("Line one.\n"*2000+"Final marker.")
+            assert bridge.addSources(bridge.pid,[QUrl.fromLocalFile(str(full))])
+            for _ in range(100):
+                if not bridge.importing:
+                    break
+                wait(25)
+            full.unlink()
+            wait(150)
+            click("source2")
+            click("nextPage")
+            assert "Final marker." in item("sourceContent").property("text")
+            shot("document-preview")
+            click("analyzeDocument")
+            for _ in range(120):
+                if bridge.lib.one("select count(*) from analysis_steps where mid=? and level=0",bridge.mid)[0]:
+                    break
+                wait(25)
+            assert bridge.mid
+            shot("analysis-progress")
+            click("submit")
+            wait(400)
+            assert bridge.history()[-1]['status']=='stopped'
+            assert 0<bridge.history()[-1]['resume']['covered']<20013
+            shot("analysis-paused")
+            click("resumeAnalysis")
+            for _ in range(400):
+                if not bridge.mid:
+                    break
+                wait(25)
+            final=bridge.history()[-1]
+            assert final['status']=='complete',final['error']
+            assert final['metrics']['coverage']['bytes']==20013
+            assert final['metrics']['coverage']['sections']>1
+            assert 'synthesis' in server.requests[-1]['messages'][-1]['content']
+            assert any('Final marker.' in r['messages'][-1]['content'] for r in server.requests)
+            shot("analysis-result")
+            print("PASS · paged source inspection, whole document, stop and resume",flush=True)
             click("files")
             shot("library")
             click("chooseFile")

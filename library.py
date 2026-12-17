@@ -1,13 +1,13 @@
 """Private, single-writer library. A turn starts and ends in separate commits."""
 from contextlib import contextmanager
 import attachments
+import documents
 import memory
 import fcntl
 import json
 import os
 import re
 import sqlite3
-import threading
 import time
 from pathlib import Path
 
@@ -76,10 +76,14 @@ class Library(ArchiveWriter):
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 project INTEGER NOT NULL REFERENCES projects ON DELETE CASCADE,
                 name TEXT NOT NULL, size INTEGER NOT NULL, body TEXT NOT NULL)""")
+            self.db.executescript(documents.SCHEMA)
+            if self.one("pragma user_version")[0]<3:
+                with self.db:
+                    documents.migrate(self.db)
+                    self.run("pragma user_version=3")
             self.memory=memory.Memory(self)
             self.run("pragma journal_mode=WAL")
             self.run("pragma synchronous=FULL")
-            self.local=threading.local()
             with self.db:
                 self.run("update messages set status='interrupted' where status='streaming'")
         except Exception:
@@ -94,7 +98,7 @@ class Library(ArchiveWriter):
     @staticmethod
     def validate(db):
         if (db.execute("pragma application_id").fetchone()[0] != 1280068949 or
-                db.execute("pragma user_version").fetchone()[0] not in (1,2)):
+                db.execute("pragma user_version").fetchone()[0] not in (1,2,3)):
             raise ValueError("Expected a LlmUi database")
 
     def one(self, sql, *args):
@@ -106,20 +110,16 @@ class Library(ArchiveWriter):
     def rows(self, sql, *args):
         return [dict(r) for r in self.run(sql, args)]
 
+    @contextmanager
     def reader(self):
-        """Per-thread read connection for retrieval work on worker threads.
-
-        The main connection is owned by the Qt thread; Session.respond runs
-        search_conversations inside the generate worker. WAL allows the extra
-        reader alongside the single writer; check_same_thread stays enabled."""
-        conn = getattr(self.local, 'conn', None)
-        if conn is None:
-            conn = sqlite3.connect(self.path, timeout=2)
-            conn.row_factory = sqlite3.Row
+        """Keep retrieval on the caller's thread and release the WAL reader promptly."""
+        conn=sqlite3.connect(self.path.absolute().as_uri()+'?mode=ro',uri=True,timeout=2)
+        try:
+            conn.row_factory=sqlite3.Row
             conn.execute("pragma trusted_schema=off")
-            conn.execute("pragma foreign_keys=on")
-            self.local.conn = conn
-        return conn
+            yield conn
+        finally:
+            conn.close()
 
     def settings(self):
         values = {k: json.loads(v) for k, v in self.run("select * from settings")}
@@ -147,6 +147,7 @@ class Library(ArchiveWriter):
     def change(self, action, item, value=None):
         with self.db:
             if action == "delete":
+                documents.unindex(self.db,item)
                 self.run("delete from pending where scope=?", (item,))
                 self.run("delete from projects where id=?", (item,))
             elif action == "expand":
@@ -169,44 +170,16 @@ class Library(ArchiveWriter):
         return self.rows("select id,name,size from sources where project=? order by id desc",pid)
 
     def add_sources(self,pid,paths):
-        files=attachments.read_files(paths)
-        if not files or any(not f['text'].strip() for f in files):
-            raise ValueError("Choose non-empty text files")
-        with self.db:
-            count,size=self.one("select count(*),coalesce(sum(size),0) from sources where project=?",pid)
-            if count+len(files)>100 or size+sum(f['size'] for f in files)>16*attachments.MAX_FILE:
-                raise ValueError("Project limit reached · 100 sources or 16 MiB")
-            self.db.executemany("insert into sources(project,name,size,body) values(?,?,?,?)",
-                                [(pid,f['name'],f['size'],f['text']) for f in files])
+        documents.add(self.db,pid,paths)
 
     def remove_source(self,pid,sid):
         with self.db:
+            documents.unindex(self.db,pid,sid)
             if not self.run("delete from sources where project=? and id=?",(pid,sid)).rowcount:
                 raise ValueError("Source no longer exists in this project")
 
     def excerpts(self,pid,query):
-        """One matched passage per document, up to three passages per turn."""
-        if not pid:
-            return []
-        ignore=set("the this that and for with what which when where how are can you from about please tell have does source sources project document file".split())
-        terms=list(dict.fromkeys(t for t in re.findall(r'[^\W_]+',query.casefold())
-                                 if len(t)>=3 and t not in ignore))[:12]
-        if not terms:
-            return []
-        ranked=[]
-        for name,body in self.run("select name,body from sources where project=? order by id desc",(pid,)):
-            title=sum(t in name.casefold() for t in terms)
-            best=0
-            for i in range(0,len(body),1100):
-                passage=body[i:i+1400]
-                lower=passage.casefold()
-                score=title*2+sum(t in lower for t in terms)
-                if score>best:
-                    best,excerpt=score,passage
-            if best:
-                ranked.append((best,dict(name=name,text=excerpt)))
-        ranked.sort(key=lambda pair:-pair[0])
-        return [r for _,r in ranked[:3]]
+        return documents.excerpts(self.db,pid,query)
 
     def chats(self, pid=0, limit=10, query=""):
         fields = "select id,title,project,source,datetime(activity,'unixepoch','localtime') as date from chats "
@@ -229,12 +202,22 @@ class Library(ArchiveWriter):
         for r in rows:
             r['files']=json.loads(r['files'] or '[]')
             r['metrics']=json.loads(r['metrics'] or '{}')
+        if rows:
+            last=rows[-1]
+            if last['status'] in ('failed','stopped','interrupted'):
+                job=self.run("""select a.size,coalesce((select max(end) from analysis_steps
+                    where mid=a.mid and level=0),0) as covered from analyses a
+                    join chats c on c.id=? and c.project=a.project
+                    join sources s on s.id=a.sid and s.project=a.project where a.mid=?""",
+                    (cid,last['id'])).fetchone()
+                if job:
+                    last['resume']=dict(job)
         return rows
 
     def prompt(self, pid):
         return self.one("select prompt from projects where id=?", pid)[0] if pid else self.settings()['prompt']
 
-    def search_conversations(self,query,limit=6):
+    def search_conversations(self,query,limit=6,scope=None):
         """General relevance-ranked search over the user's own conversation library.
 
         No topic-specific logic: chats score by term frequency across messages,
@@ -243,21 +226,27 @@ class Library(ArchiveWriter):
         if not terms:
             return []
         best={}
-        for row in self.reader().execute("""select m.chat,m.body,c.title,c.project,c.activity,p.name as pname
-                                            from messages m join chats c on c.id=m.chat
-                                            left join projects p on p.id=c.project
-                                            where m.role!='system'"""):
-            low=row['body'].lower()
-            hits=sum(low.count(t) for t in terms)
-            if not hits:
-                continue
-            current=best.get(row['chat'])
-            if current is None or hits>current['hits']:
-                positions=[low.find(t) for t in terms if low.find(t)>=0]
-                start=max(0,min(positions)-80) if positions else 0
-                best[row['chat']]=dict(id=row['chat'],title=row['title'],project=row['pname'] or '',
-                                       date=row['activity'],hits=hits,
-                                       snippet=' '.join(row['body'][start:start+240].split()))
+        with self.reader() as reader:
+            for row in reader.execute("""select m.chat,m.body,c.title,c.project,c.activity,p.name as pname,m.request
+                                                from messages m join chats c on c.id=m.chat
+                                                left join projects p on p.id=c.project
+                                                where m.role!='system'"""):
+                if scope is not None and row['request']:
+                    # A model tool must not quote another project's source-based answers.
+                    request=json.loads(row['request'])
+                    if request.get('project')!=scope and (request.get('document') or request.get('sources')):
+                        continue
+                low=row['body'].lower()
+                hits=sum(low.count(t) for t in terms)
+                if not hits:
+                    continue
+                current=best.get(row['chat'])
+                if current is None or hits>current['hits']:
+                    positions=[low.find(t) for t in terms if low.find(t)>=0]
+                    start=max(0,min(positions)-80) if positions else 0
+                    best[row['chat']]=dict(id=row['chat'],title=row['title'],project=row['pname'] or '',
+                                           date=row['activity'],hits=hits,
+                                           snippet=' '.join(row['body'][start:start+240].split()))
         ranked=sorted(best.values(),key=lambda r:(-r['hits'],-int(r['date'] or 0)))
         return ranked[:limit]
 
@@ -294,7 +283,7 @@ class Library(ArchiveWriter):
             messages.append(dict(role=row['role'],content=content))
         return messages,prompt,dict(compact) if compact else None
 
-    def start(self,cid,pid,body,branch=0,files=(),extra=None):
+    def start(self,cid,pid,body,branch=0,files=(),extra=None,source_id=0):
         """Fork a prefix for edits/retries, retaining its attachments and audit metadata."""
         cfg=self.settings()
         with self.db:
@@ -338,7 +327,12 @@ class Library(ArchiveWriter):
                 raise ValueError("Enter a message")
             query=self.one("select body from messages where chat=? and role='user' order by id desc limit 1",cid)[0]
             messages,prompt,summary=self.effective(cid,pid,query,extra)
-            sources=self.excerpts(pid,query)
+            if branch and not body:
+                job=self.run("select sid from analyses where mid=?",(branch,)).fetchone()
+                if job:
+                    source_id=job[0]
+            document=documents.select(self.db,pid,query,source_id)
+            sources=[] if document else self.excerpts(pid,query)
             if sources:
                 # Request-only references never enter history, search or memory jobs.
                 turn=messages[-1]
@@ -346,7 +340,7 @@ class Library(ArchiveWriter):
                     raise ValueError("No current user turn for project references")
                 turn['content']=attachments.augment(turn['content'],sources)
             payload=dict(model=cfg['model'],stream=True,messages=messages)
-            if extra and extra.get('tools'):
+            if not document and extra and extra.get('tools'):
                 payload['tools']=extra['tools']
             for k,cast in [('temperature',float),('max_tokens',int)]:
                 if cfg[k]!='':
@@ -358,10 +352,25 @@ class Library(ArchiveWriter):
                 payload['chat_template_kwargs']={'enable_thinking':False}
             elif effort:
                 payload['chat_template_kwargs']={'reasoning_effort':effort}
-            snapshot=json.dumps(dict(cfg,prompt=prompt,project=pid,summary=summary,sources=sources),ensure_ascii=False)
+            snapshot=json.dumps(dict(cfg,prompt=prompt,project=pid,summary=summary,sources=sources,document=document),ensure_ascii=False)
             mid=self.run("""insert into messages(chat,role,body,reasoning,status,stamp,request)
                 values(?,'assistant','','','streaming',datetime('now'),?)""",(cid,snapshot)).lastrowid
+            if document:
+                self.run("insert into analyses values(?,?,?,?,?,?)",
+                         (mid,pid,document['id'],document['sha'],document['size'],json.dumps(payload,ensure_ascii=False)))
         return cid,mid,payload
+
+    def resume(self,cid,pid,mid):
+        with self.db:
+            row=self.one("""select a.payload from analyses a join messages m on m.id=a.mid
+                join chats c on c.id=m.chat join sources s on s.id=a.sid
+                join source_info i on i.sid=s.id and i.sha=a.sha
+                where m.chat=? and c.project=? and a.project=c.project and s.project=c.project
+                and a.mid=? and m.status in ('interrupted','failed','stopped')
+                and a.mid=(select max(id) from messages where chat=c.id)""",cid,pid,mid)
+            if json.loads(row[0])['model']!=self.settings()['model']:
+                raise ValueError("Select the original model to resume this analysis")
+            self.run("update messages set status='streaming',error='',body='',reasoning='' where id=?",(mid,))
 
     def finish(self,mid,body,reasoning,status,error="",metrics=None):
         with self.db:
@@ -386,6 +395,7 @@ class Library(ArchiveWriter):
         # The main library retains the exclusive profile lock.
         db = sqlite3.connect(self.path, timeout=5)
         try:
+            db.execute("pragma trusted_schema=off")
             db.execute("pragma foreign_keys=on")
             db.execute("pragma synchronous=FULL")
             yield ArchiveWriter(db)
@@ -425,10 +435,13 @@ class Library(ArchiveWriter):
             with self.db:
                 self.run("delete from settings")
                 tables=('projects','chats','messages','settings')
-                if src.execute("pragma user_version").fetchone()[0]==2:
+                version=src.execute("pragma user_version").fetchone()[0]
+                if version>=2:
                     tables+=memory.TABLES
-                    if src.execute("select 1 from sqlite_master where type='table' and name='sources'").fetchone():
+                    if version==3 or src.execute("select 1 from sqlite_master where type='table' and name='sources'").fetchone():
                         tables+=('sources',)
+                        if version==3:
+                            tables+=documents.TABLES
                 for table in tables:
                     if src.execute("select sql from sqlite_master where name=?", (table,)).fetchone() != (
                             self.one("select sql from sqlite_master where name=?", table)[0],):
@@ -437,6 +450,7 @@ class Library(ArchiveWriter):
                     marks = ','.join('?' for _ in rows.description)
                     self.db.executemany(f"insert into {table} values({marks})", rows)
                 self.run("update messages set status='interrupted' where status='streaming'")
+                documents.restore_index(self.db)
                 self.settings()
         finally:
             src.close()

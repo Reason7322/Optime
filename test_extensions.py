@@ -162,7 +162,7 @@ class Features(unittest.TestCase):
         legacy=library.Library(folder)
         self.addCleanup(legacy.close)
         self.assertEqual(legacy.prompt(1),self.l.prompt(1))
-        self.assertEqual(legacy.one('pragma user_version')[0],2)
+        self.assertEqual(legacy.one('pragma user_version')[0],3)
 
     def test_profiles(self):
         path=self.root/'a.gguf'
@@ -323,7 +323,7 @@ class Projects(unittest.TestCase):
         link.symlink_to(self.root)
         sub=self.root/'sub'
         sub.mkdir()
-        for name,data in [('huge.md',b'x'*1048577),('bad.pdf',b'pdf'),('null.txt',b'\0'),('empty.txt',b' ')]:
+        for name,data in [('bad.pdf',b'pdf'),('null.txt',b'\0'),('empty.txt',b' ')]:
             p=self.root/name
             p.write_bytes(data)
             with self.assertRaises(ValueError):

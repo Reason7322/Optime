@@ -53,7 +53,7 @@ Column {
             id: plain
             anchors.centerIn: parent
             width: parent.width-(message.user ? win.t.padding*2.6 : 0)
-            text: parent.visible ? message.body || "●" : ""
+            text: parent.visible ? message.body || win.documentStatus || "●" : ""
             textFormat: TextEdit.PlainText
             selectByMouse: true
             readOnly: true
@@ -121,9 +121,25 @@ Column {
         color: win.t.danger
         text: "Incomplete · "+message.m.status+"  "+(message.m.error || "")
     }
+    Caption {
+        visible: !!message.m.metrics.coverage && !message.live && message.m.status==="complete"
+        width: parent.width
+        text: visible ? "Entire document processed · "+message.m.metrics.coverage.bytes+" bytes · "+message.m.metrics.coverage.sections+(message.m.metrics.coverage.sections===1 ? " section" : " sections") : ""
+        wrapMode: Text.Wrap
+        color: win.t.muted
+    }
+    RowLayout {
+        width: parent.width
+        visible: !!message.m.resume && !win.s.busy
+        Caption {
+            Layout.fillWidth: true; wrapMode: Text.Wrap
+            text: message.m.resume ? message.m.resume.covered+" of "+message.m.resume.size+" bytes processed" : ""
+        }
+        Btn { text: "Resume analysis"; objectName: "resumeAnalysis"; onClicked: api.act("resume",{id:message.m.id}) }
+    }
     Btn {
         property var stats: message.live ? win.usage.stats : message.m.metrics
-        visible: !message.user && !!stats && !!stats.input
+        visible: !message.user && !!stats && !!stats.input && (!stats.documentPass || !!stats.coverage)
         objectName: "stats"+message.m.id
         text: stats ? win.speed(stats) : ""
         typeSize: win.t.size-2*win.zoom

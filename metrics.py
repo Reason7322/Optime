@@ -64,6 +64,8 @@ def display(stats):
              f"Unused output reservation {reserve:,} · {label}\n"
              "Input includes the effective prompt, selected memories, history, references and template. "
              "≈ uses a UTF-8 size estimate when the server cannot count. No draft is included.")
+    if stats.get('documentPass'):
+        details+="\nThis count covers the current document pass. Each pass has its own context budget."
     return dict(label=label,details=details,warning=level)
 
 

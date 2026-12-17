@@ -1,0 +1,280 @@
+"""Disposable sources and a counting backend. No real model or home directory."""
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import threading
+import tracemalloc
+import unittest
+from unittest.mock import patch
+
+import analysis_run
+import documents
+from library import Library
+
+
+class Backend:
+    def __init__(self,capacity=1024):
+        self.capacity=capacity
+        self.received=hashlib.sha256()
+        self.bytes=self.calls=self.leaves=0
+        self.abort=self.fail=0
+        self.last=None
+
+    def request(self,url,path,body=None,stop=None):
+        if path=='/props':
+            return dict(n_ctx=self.capacity)
+        assert path=='/chat/completions/input_tokens'
+        self.last=body['messages']
+        return dict(input_tokens=sum(5+len(m['content'].encode())//3 for m in self.last))
+
+    def stream(self,url,payload,cancel,observe):
+        assert 'tools' not in payload
+        assert payload['messages']==self.last
+        assert self.request(url,'/chat/completions/input_tokens',payload)['input_tokens']+payload['max_tokens']<self.capacity
+        self.calls+=1
+        if self.abort==self.calls:
+            cancel.set()
+            return
+        if self.fail==self.calls:
+            yield 'partial',''
+            return
+        turn=payload['messages'][-1]
+        assert turn['role']=='user'
+        data=json.loads(turn['content'].split('inside)\n',1)[1].rsplit('\nEND REFERENCES',1)[0])[0]['content']
+        if isinstance(data,str):
+            self.received.update(data.encode())
+            self.bytes+=len(data.encode())
+            self.leaves+=1
+            findings=1
+        else:
+            assert len(data)==2 and data[0]['end']==data[1]['start']
+            findings=sum(int(r['findings']) for r in data)
+        yield str(findings),''
+        observe(dict(choices=[dict(finish_reason='stop')]))
+
+
+class Documents(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root=Path(tmp.name)
+        self.lib=Library(self.root)
+        self.addCleanup(lambda:self.lib.close())
+        self.pid=self.lib.project(0,'Test','Follow the question.')
+        self.file=self.root/'Record.md'
+        self.file.write_bytes(('αβ🌍 unicode\r\n'*1350+'end').encode())
+        self.backend=Backend()
+        self.events=[]
+        self.measures=[]
+
+    def restart(self):
+        self.lib.close()
+        self.lib=Library(self.root)
+
+    def start(self,query='Analyze the entire document Record.md'):
+        self.lib.add_sources(self.pid,[self.file])
+        self.cid,self.mid,_=self.lib.start(0,self.pid,query,extra={'tools':[{'name':'unexpected'}]})
+        self.assertIn('document',json.loads(self.lib.history(self.cid)[-1]['request']))
+
+    def run_job(self):
+        stop=threading.Event()
+        with patch('client.request_json',self.backend.request),patch('client.stream',self.backend.stream):
+            with self.lib.import_writer() as writer:
+                return analysis_run.Analysis(writer.db,self.mid,self.lib.settings(),stop,
+                    self.events.append,self.measures.append).run()
+
+    def test_large_roundtrip_index_and_every_byte_at_backend(self):
+        # Split multibyte code points across page boundaries. No giant test string.
+        sha=hashlib.sha256()
+        with self.file.open('wb') as f:
+            for n in range(1100):
+                raw=(str(n)+'\r\n'+'文🙂 \t'*1820+'\n').encode()
+                if n==1099:
+                    raw+=b'uniqueneedle at the very end'
+                sha.update(raw)
+                f.write(raw)
+        size=self.file.stat().st_size
+        self.assertGreater(size,16*1024*1024)
+        self.backend=Backend(65536)
+        already_tracing=tracemalloc.is_tracing()
+        if not already_tracing:
+            tracemalloc.start()
+        try:
+            self.start()
+            if not already_tracing:
+                peak=tracemalloc.get_traced_memory()[1]
+                print(f"Import plus turn creation peak Python allocation {peak} bytes")
+                self.assertLess(peak,size//2)
+        finally:
+            if not already_tracing:
+                tracemalloc.stop()
+        self.file.unlink()
+        self.restart()
+        rows=self.lib.run("select text from source_pages order by page")
+        restored=hashlib.sha256()
+        for (page,) in rows:
+            restored.update(page.encode())
+        self.assertEqual(restored.digest(),sha.digest())
+        ticks=[]
+        self.lib.db.set_progress_handler(lambda:ticks.append(1) or 0,100)
+        matches=self.lib.excerpts(self.pid,'uniqueneedle')
+        self.lib.db.set_progress_handler(None,0)
+        self.assertIn('at the very end',matches[0]['text'])
+        self.assertLess(len(ticks),100)
+        self.lib.resume(self.cid,self.pid,self.mid)
+        result=self.run_job()
+        self.assertEqual(int(result),self.backend.leaves)
+        self.assertGreater(self.backend.leaves,1)
+        self.assertEqual(self.backend.bytes,size)
+        self.assertEqual(self.backend.received.digest(),sha.digest())
+        self.assertEqual(self.measures[-1]['coverage']['bytes'],size)
+        self.assertTrue(any('Combining' in s for s in self.events))
+        self.lib.finish(self.mid,result,'','complete',metrics=self.measures[-1])
+        print(f"Verified {size} bytes, {self.backend.leaves} sections, {self.backend.calls} calls, SHA-256 {sha.hexdigest()}")
+
+    def test_fits_in_one_request(self):
+        self.backend=Backend(32000)
+        self.start('Read Record.md in full')
+        self.assertEqual(self.run_job(),'1')
+        self.assertEqual(self.backend.calls,1)
+        self.assertEqual(self.backend.received.digest(),hashlib.sha256(self.file.read_bytes()).digest())
+
+    def test_cancel_restart_and_resume(self):
+        self.start()
+        self.backend.abort=3
+        with self.assertRaises(InterruptedError):
+            self.run_job()
+        self.lib.finish(self.mid,'','','stopped')
+        self.restart()
+        self.assertEqual(self.lib.history(self.cid)[-1]['resume']['covered'],self.backend.bytes)
+        self.lib.resume(self.cid,self.pid,self.mid)
+        result=self.run_job()
+        self.assertEqual(int(result),self.backend.leaves)
+        self.assertEqual(self.backend.received.digest(),hashlib.sha256(self.file.read_bytes()).digest())
+        self.lib.finish(self.mid,result,'','complete',metrics=self.measures[-1])
+        self.assertEqual(len(self.lib.history(self.cid)),2)
+        self.lib.delete_chat(self.cid)
+        self.assertFalse(self.lib.rows('select * from analysis_steps'))
+        self.assertTrue(self.lib.sources(self.pid))
+
+    def test_missing_finish_and_restart(self):
+        self.start()
+        self.backend.fail=2
+        with self.assertRaisesRegex(ValueError,'confirm'):
+            self.run_job()
+        self.assertEqual(self.lib.one('select count(*) from analysis_steps')[0],1)
+        self.restart()
+        self.assertEqual(self.lib.history(self.cid)[-1]['status'],'interrupted')
+        self.lib.resume(self.cid,self.pid,self.mid)
+        result=self.run_job()
+        self.assertEqual(int(result),self.backend.leaves)
+        self.assertEqual(self.backend.bytes,self.file.stat().st_size)
+
+    def test_gap_and_wrong_project_fail_closed(self):
+        self.start()
+        other=self.lib.project(0,'Other','')
+        sid=self.lib.sources(self.pid)[0]['id']
+        with self.assertRaises(ValueError):
+            self.lib.start(0,other,'Analyze the whole document',source_id=sid)
+        self.assertFalse(self.lib.chats(other))
+        self.lib.run('delete from source_pages where page=0')
+        self.lib.db.commit()
+        with self.assertRaisesRegex(ValueError,'Missing'):
+            self.run_job()
+        self.assertFalse(any('coverage' in m for m in self.measures))
+
+    def test_many_sources_and_atomic_import_cancellation(self):
+        def stop(*_):
+            raise InterruptedError()
+        with self.assertRaises(InterruptedError):
+            documents.add(self.lib.db,self.pid,[self.file],stop)
+        self.assertFalse(self.lib.sources(self.pid))
+        self.file.write_text('note')
+        self.lib.add_sources(self.pid,[self.file]*105)
+        self.assertEqual(len(self.lib.sources(self.pid)),105)
+        with self.assertRaisesRegex(ValueError,'Choose one'):
+            self.lib.start(0,self.pid,'Read the whole document')
+        self.assertFalse(self.lib.chats(self.pid))
+
+    def test_legacy_migration(self):
+        raw=self.file.read_bytes()
+        with self.lib.db:
+            self.lib.run("pragma user_version=2")
+            self.lib.run("insert into sources(project,name,size,body) values(?,?,?,?)",
+                         (self.pid,self.file.name,len(raw),raw.decode()))
+        self.restart()
+        self.assertEqual(self.lib.one("select sha from source_info")[0],hashlib.sha256(raw).hexdigest())
+        self.assertTrue(self.lib.excerpts(self.pid,'unicode'))
+
+    def test_interrupted_consolidation_backup_and_resume(self):
+        self.start()
+        original=self.backend.stream
+        def stop_during_merge(url,payload,cancel,observe):
+            if 'Consolidate these adjacent' in payload['messages'][-1]['content']:
+                cancel.set()
+                return
+            yield from original(url,payload,cancel,observe)
+        self.backend.stream=stop_during_merge
+        with self.assertRaises(InterruptedError):
+            self.run_job()
+        self.assertFalse(any('coverage' in m for m in self.measures))
+        submitted=self.backend.bytes
+        self.assertEqual(submitted,self.file.stat().st_size)
+        self.lib.finish(self.mid,'','','stopped')
+        self.lib.backup(self.root/'snapshot')
+        self.lib.close()
+        self.lib=Library(self.root/'restored')
+        self.lib.restore(self.root/'snapshot')
+        self.lib.resume(self.cid,self.pid,self.mid)
+        self.backend.stream=original
+        self.assertEqual(int(self.run_job()),self.backend.leaves)
+        self.assertEqual(self.backend.bytes,submitted)
+        self.assertGreater(self.measures[-1]['coverage']['rounds'],0)
+
+    def test_bad_context_and_truncation_are_not_coverage(self):
+        self.start()
+        for capacity in (0,10):
+            self.backend.capacity=capacity
+            with self.assertRaisesRegex(ValueError,'context'):
+                self.run_job()
+        self.backend.capacity=1024
+        for report in [dict(truncated=True),dict(usage=dict(prompt_tokens=1))]:
+            def truncated(url,payload,cancel,observe):
+                observe(report)
+                yield 'incomplete',''
+            self.backend.stream=truncated
+            with self.assertRaisesRegex(ValueError,'truncated|fewer'):
+                self.run_job()
+        self.assertFalse(self.lib.rows("select * from analysis_steps"))
+        self.assertFalse(any('coverage' in m for m in self.measures))
+
+    def test_saved_findings_tamper_fails_closed(self):
+        self.start()
+        self.backend.abort=2
+        with self.assertRaises(InterruptedError):
+            self.run_job()
+        with self.lib.db:
+            self.lib.run("update analysis_steps set result='changed'")
+        with self.assertRaisesRegex(ValueError,'verification failed'):
+            self.run_job()
+        self.assertFalse(any('coverage' in m for m in self.measures))
+
+    def test_source_results_not_retrievable_from_other_projects(self):
+        self.start()
+        self.lib.finish(self.mid,'uniquequasar','','complete')
+        self.assertTrue(self.lib.search_conversations('uniquequasar',scope=self.pid))
+        self.assertFalse(self.lib.search_conversations('uniquequasar',scope=0))
+        self.assertFalse(self.lib.search_conversations('uniquequasar',scope=self.pid+1))
+        self.lib.remove_source(self.pid,self.lib.sources(self.pid)[0]['id'])
+        self.assertEqual(self.lib.history(self.cid)[-1]['body'],'uniquequasar')
+        self.assertFalse(self.lib.excerpts(self.pid,'unicode'))
+
+    def test_explicit_and_ordinary_routing(self):
+        self.lib.add_sources(self.pid,[self.file])
+        for prompt in ('Read Record.md','Read the entire file','Please review every page',
+                       'Give me a complete analysis of Record.md','Summarize this document in full'):
+            self.assertEqual(documents.select(self.lib.db,self.pid,prompt)['name'],self.file.name)
+        for prompt in ('What does Record.md say about unicode?', 'Check the unicode section', 'Review the first paragraph of Record.md',
+                       'Can you explain this whole algorithm?'):
+            self.assertIsNone(documents.select(self.lib.db,self.pid,prompt))

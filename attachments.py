@@ -22,6 +22,13 @@ def open_regular(path):
         os.close(parent)
 
 
+def validate_path(path):
+    if (path.anchor != "/" or len(path.parts)<2 or ".." in path.parts or path.resolve(strict=True) != path or
+            path.parts[1] in ('dev','sys','proc') or path.name.startswith('.') or
+            not path.name.isprintable() or path.suffix[1:].lower() not in TYPES):
+        raise ValueError("Select a regular local text or source file without symbolic links")
+
+
 def read_files(paths, existing=()):
     if len(paths) + len(existing) > 10:
         raise ValueError("Up to 10 files per message")
@@ -29,10 +36,7 @@ def read_files(paths, existing=()):
     total = sum(f['size'] for f in files)
     for value in paths:
         path = Path(value)
-        if (path.anchor != "/" or len(path.parts)<2 or ".." in path.parts or path.resolve(strict=True) != path or
-                path.parts[1] in ('dev','sys','proc') or path.name.startswith('.') or
-                not path.name.isprintable() or path.suffix[1:].lower() not in TYPES):
-            raise ValueError("Select a regular local text or source file without symbolic links")
+        validate_path(path)
         fd = open_regular(path)
         with os.fdopen(fd,'rb') as file:
             info = os.fstat(fd)

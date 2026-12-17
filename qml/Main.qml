@@ -24,6 +24,7 @@ ApplicationWindow {
     Timer { id: zoomTimer; interval: 500; onTriggered: api.act('zoom', {value: zoom.toFixed(3)}) }
     property var runtimeState: control.info()
     property var usage: ({label:"Context",details:"Send a message to measure the effective request.",stats:{},warning:0})
+    property string documentStatus: ""
     property var attachedFiles: api.attached()
     property alias memories: memoryPanel
     property alias modelsPage: modelsPanel
@@ -35,7 +36,10 @@ ApplicationWindow {
     function readText(title,text) {
         editor.mid=0; editor.mode=title; content.text=text; editor.open()
     }
-    function formattedSize(size) { return size<1024 ? size+" B" : (size/1024).toFixed(1)+" KiB" }
+    function formattedSize(size) {
+        if (size>=1048576) return (size/1048576).toFixed(1)+" MiB"
+        return size<1024 ? size+" B" : (size/1024).toFixed(1)+" KiB"
+    }
     function effortLabel() {
         const e=s.cfg.reasoning
         return e==="off" ? "Off" : ({low:"Low",high:"High",xhigh:"Max"})[e] || ""
@@ -138,6 +142,8 @@ ApplicationWindow {
         if (text) {
             const req=JSON.parse(text)
             content.text=req.model+" · "+req.endpoint+"\n\n"+(req.prompt || "(No system prompt)")+(req.summary ? "\n\nSummary through message "+req.summary.through+"\n"+req.summary.summary : "")
+            if (req.document)
+                content.text+="\n\nEntire document requested · "+req.document.name+"\n"+req.document.size+" bytes\nSHA-256 "+req.document.sha
             if (req.sources && req.sources.length)
                 content.text+="\n\nProject references\n"+req.sources.map(r=>r.name+"\n"+r.text).join("\n\n")
         } else {
@@ -167,6 +173,7 @@ ApplicationWindow {
             else Qt.callLater(function(){timeline.contentY=timeline.originY+y;timeline.returnToBounds()})
         }
         function onFilesChanged(files) { win.attachedFiles=files; if (files.length) box.input.forceActiveFocus() }
+        function onDocumentProgress(text) { win.documentStatus=text }
         function onContextChanged(data) { win.usage=data }
         function onProgress(body,reason) { win.answer=body; win.thought=reason }
         function onNotice(message) { win.notify(message) }
@@ -291,12 +298,15 @@ ApplicationWindow {
                 visible: win.showingSources
                 Layout.fillWidth: true
                 Caption {
-                    text: win.s.sources.length ? "Reference files for this project" : "Add text or Markdown to use in chats."
+                    text: win.s.adding ? win.documentStatus : win.s.sources.length ? "Reference files for this project" : "Add text or Markdown to use in chats."
                     color: win.t.muted; Layout.fillWidth: true; wrapMode: Text.Wrap
                 }
                 Btn {
-                    objectName: "addSources"; text: "Add sources"; primary: true
-                    onClicked: { sourcePicker.pid=win.s.pid; sourcePicker.open() }
+                    objectName: "addSources"; text: win.s.adding ? "Cancel" : "Add sources"; primary: true
+                    onClicked: {
+                        if (win.s.adding) api.act("stop",{})
+                        else { sourcePicker.pid=win.s.pid; sourcePicker.open() }
+                    }
                 }
             }
             ListView {
@@ -311,7 +321,7 @@ ApplicationWindow {
                     Btn {
                         objectName: "source"+modelData.id
                         text: modelData.name; alignLeft: true; Layout.fillWidth: true
-                        onClicked: win.readText(modelData.name,api.sourceText(modelData.id))
+                        onClicked: preview.showDocument(modelData)
                     }
                     Caption { text: win.formattedSize(modelData.size); color: win.t.muted }
                     Btn {
@@ -613,6 +623,65 @@ ApplicationWindow {
             RowLayout {
                 Btn { text: "Cancel"; onClicked: confirmDelete.close() }
                 Btn { text: "Delete project"; ink: win.t.danger; onClicked: if (api.act("delete",{id:options.d.id})) confirmDelete.close() }
+            }
+        }
+    }
+    Sheet {
+        id: preview
+        panelWidth: 680
+        property var document: ({})
+        property int page: 0
+        property int pages: 0
+        function showDocument(data) {
+            document=data
+            question.clear()
+            if (loadPage(0)) open()
+        }
+        function loadPage(n) {
+            const result=api.sourcePage(document.id,n)
+            if (!result.pages) return false
+            page=n
+            pages=result.pages
+            pageText.text=result.text
+            pageText.editor.cursorPosition=0
+            pageText.contentItem.contentY=0
+            return true
+        }
+        ColumnLayout {
+            width: parent.width
+            spacing: win.t.gap
+            RowLayout {
+                Caption { text: preview.document.name || ""; Layout.fillWidth: true; font.bold: true }
+                Btn { text: "×"; hint: "Close"; onClicked: preview.close() }
+            }
+            Area {
+                id: pageText; objectName: "sourceContent"
+                Layout.fillWidth: true; Layout.preferredHeight: Math.min(380*win.zoom,win.height*0.42)
+                readOnly: true
+            }
+            RowLayout {
+                visible: preview.pages>1
+                Btn { text: "Previous"; enabled: preview.page>0; onClicked: preview.loadPage(preview.page-1) }
+                Caption { text: (preview.page+1)+" / "+preview.pages; Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter }
+                Btn { objectName: "nextPage"; text: "Next"; enabled: preview.page+1<preview.pages; onClicked: preview.loadPage(preview.page+1) }
+            }
+            Field {
+                id: question; objectName: "analysisQuestion"; Layout.fillWidth: true
+                placeholderText: "What should I look for? (optional)"
+            }
+            Btn {
+                text: "Analyze entire document"; objectName: "analyzeDocument"; primary: true
+                Layout.alignment: Qt.AlignRight
+                onClicked: {
+                    const prompt="Analyze the entire document “"+preview.document.name+"”. "+question.text.trim()
+                    const key=win.key()
+                    if (!api.act("send",{source:preview.document.id,value:prompt})) return
+                    win.drafts[key]=box.input.text
+                    box.input.clear()
+                    preview.close()
+                    win.follow=true
+                    Qt.callLater(win.bottom)
+                }
             }
         }
     }
