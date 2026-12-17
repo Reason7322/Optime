@@ -25,11 +25,7 @@ Button {
         radius: b.rounding
         color: b.down ? win.t.active : b.primary && b.enabled ? win.t.accent :
                b.selected ? win.t.selected : b.rowHovered ? win.t.hover : "transparent"
-        Image {
-            anchors.fill: parent
-            source: win.s.glass && (b.primary || b.selected) ? "image://kvantum/button" : ""
-            sourceSize: Qt.size(Math.max(1,width),Math.max(1,height))
-        }
+        NativeSurface { element: "button"; active: b.primary || b.selected }
         border.width: b.visualFocus ? 2 : win.s.glass && b.selected ? 1 : 0
         border.color: win.t.accent
     }

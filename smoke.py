@@ -134,6 +134,27 @@ def run(app,win,bridge,root):
         wait(90)
         assert win.grabWindow().save(str(root/(name+'.png')))
 
+    def corners(name,control):
+        # Compare identical pixels with and without the control background.
+        # The composer's outer edge curves behind the right corners of Send.
+        bg=item(control).property("background")
+        frame=win.grabWindow()
+        scale=win.devicePixelRatio()
+        pos=bg.mapToScene(QPointF(0,0))
+        left,top=round(pos.x()*scale),round(pos.y()*scale)
+        width,height=round(bg.width()*scale),round(bg.height()*scale)
+        assert frame.copy(left-6,top-6,width+12,height+12).save(str(root/(name+".png")))
+        bg.setVisible(False)
+        try:
+            backdrop=win.grabWindow()
+        finally:
+            bg.setVisible(True)
+        for x,dx in ((left,1),(left+width-1,-1)):
+            for y,dy in ((top,1),(top+height-1,-1)):
+                inside=frame.pixelColor(x+2*dx,y+2*dy).getRgb()
+                outside=backdrop.pixelColor(x+2*dx,y+2*dy).getRgb()
+                assert max(abs(a-b) for a,b in zip(inside,outside))<=3,(name,x,y,inside,outside)
+
     def exercise_loader(port):
         # Keep the actual process scan, bind, readiness checks and ownership logic.
         # Substitute only the executable and arguments for this isolated profile.
@@ -178,6 +199,7 @@ def run(app,win,bridge,root):
             bridge.lib.save(endpoint=f'http://127.0.0.1:{server.server_port}/v1',model="Local chat")
             bridge.changed.emit(False)
             shot("home")
+            wait(250)
             # Ctrl+= zooms in and Ctrl+0 restores, both persisted.
             QTest.keyClick(win,Qt.Key_Equal,Qt.ControlModifier)
             wait(650)
@@ -220,6 +242,7 @@ def run(app,win,bridge,root):
             assert bridge.lib.settings()['model']=='Mock chat'
             shot("models")
             QTest.keyClick(win,Qt.Key_Escape)
+            wait(180)
             click("newProject")
             item("projectName").setProperty("text","Astronomy")
             item("projectPrompt").setProperty("text","Use metric units.")
@@ -229,8 +252,23 @@ def run(app,win,bridge,root):
             click("settings")
             click("themeLiquidGlass")
             assert bridge.lib.settings()['theme']=='LiquidGlass'
+            shot("simple-settings")
+            assert not item("workspace").isVisible() and not item("saveSettings").isVisible()
+            corners("settings-corners","preferences")
+            click("advancedBtn")
+            shot("advanced")
+            click("workspace")
+            assert item("filesystemPanel").property("visible")
+            shot("filesystem")
+            QTest.keyClick(win,Qt.Key_Escape)
+            wait(100)
+            QTest.keyClick(win,Qt.Key_Escape)
+            wait(100)
+            click("settings")
+            assert not item("workspace").isVisible()
             QTest.keyClick(win,Qt.Key_Escape)
             wait(150)
+            assert item("chatsTab").isVisible() and item("sourcesTab").isVisible()
             click("sourcesTab")
             doc=root/'Orbit notes.md'
             doc.write_text("Planets · sample orbit 47")
@@ -250,7 +288,11 @@ def run(app,win,bridge,root):
             QTest.keyClick(win,Qt.Key_Escape)
             wait(100)
             click("chatsTab")
+            corners("send-disabled","submit")
             click("projectSettings")
+            assert item("projectDialog").property("visible") and not item("preferences").property("visible")
+            assert item("projectName").property("text")=="Astronomy"
+            shot("project-settings")
             assert item("projectPrompt").property("text")=="Use metric units."
             click("saveProject")
             path=root/'AGENTS.md'
@@ -274,6 +316,12 @@ def run(app,win,bridge,root):
             assert bridge.attached()==[dict(name='AGENTS.md',size=path.stat().st_size)]
             item("composer").setProperty("text","Which planets are closest to the Sun? I prefer metric.")
             shot("attached")
+            corners("send-enabled","submit")
+            send=item("submit")
+            QTest.mouseMove(win,send.mapToScene(QPointF(12,12)).toPoint())
+            wait(80)
+            corners("send-hovered","submit")
+            print("PASS · Settings and Send corners, collapsed Advanced, filesystem access and project settings",flush=True)
             item("composer").forceActiveFocus()
             QTest.keyClick(win,Qt.Key_Return)
             wait(175)
@@ -358,7 +406,13 @@ def run(app,win,bridge,root):
             click("project1")
             assert bridge.act('theme',dict(value='LiquidGlass'))
             shot("overview")
-            click("sourcesTab")
+            click("chatOptions")
+            click("projectMenuSettings")
+            assert item("projectDialog").property("visible") and not item("preferences").property("visible")
+            click("saveProject")
+            click("chatOptions")
+            click("projectSources")
+            assert item("source1").isVisible()
             click("removeSource1")
             click("confirmRemoval")
             assert not bridge.state()['sources']

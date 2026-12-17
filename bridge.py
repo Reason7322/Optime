@@ -303,7 +303,7 @@ class Bridge(QObject):
                     raise ValueError("Choose a model")
                 l.save(model=value.strip())
                 if self.runtime.served and value.strip()!=self.runtime.served:
-                    self.notice.emit("Model selected · it is not running. Load it under Settings → Local models.")
+                    self.notice.emit("Model selected · it is not running. Load it under Settings → Models.")
             elif self.mid:
                 raise ValueError("Stop the current response first")
             elif op=='removeSource':

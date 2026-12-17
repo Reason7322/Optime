@@ -57,7 +57,7 @@ done <"$work/libs"
 cp native.py workspace.py contextfiles.py toolflow.py attachments.py metrics.py memory.py models.py runtime.py main.py appearance.py library.py bridge.py client.py archive.py smoke.py "$usr/app/"
 rsync -rltp --exclude=__pycache__ qml "$usr/app/"
 mkdir -p dist
-out=$work/LlmUi-x86_64.AppImage
+out=$work/Optime-x86_64.AppImage
 head -c 944632 "$tool" >"$work/runtime"
 nice -n 10 "$bin/mksquashfs" "$dir" "$out" -noappend -all-root -no-progress \
     -offset 944632 -processors 2 -comp zstd -Xcompression-level 3

@@ -6,7 +6,9 @@ Sheet {
     objectName: "preferences"
     property var choices: []
     property bool advanced: false
-    onOpened: {
+    onAboutToShow: {
+        advanced=false
+        scroll.contentItem.contentY=0
         endpoint.text=win.s.cfg.endpoint
         modelName.text=win.s.cfg.model
         temperature.text=win.s.cfg.temperature
@@ -21,6 +23,7 @@ Sheet {
         function onDiscovered(url,names) { if (url===endpoint.text) panel.choices=names }
     }
     contentItem: ScrollView {
+        id: scroll
         implicitHeight: form.implicitHeight
         clip: true; contentWidth: availableWidth
         ColumnLayout {
@@ -46,14 +49,10 @@ Sheet {
                 visible: win.s.cfg.theme==="LiquidGlass" && !win.s.glassAvailable
                 text: "LiquidGlass is unavailable. Using Dark until the Kvantum theme is available."
             }
+            Caption { text: "Models"; color: win.t.muted }
+            Btn { objectName: "localModels"; text: "Manage local models"; selected: true; onClicked: {panel.close();win.modelsPage.open()} }
             Caption { text: "Memory"; color: win.t.muted }
             Btn { objectName: "memory"; text: "Manage what Optime remembers"; selected: true; onClicked: win.memories.open() }
-            Caption { text: "Workspace"; color: win.t.muted }
-            Btn { objectName: "workspace"; text: "Startup files and filesystem access"; selected: true; onClicked: win.workspacePage.open() }
-            Caption { text: "Default instructions outside projects"; Layout.fillWidth: true }
-            Area { id: instructions; Layout.fillWidth: true; Layout.preferredHeight: Math.round(90*win.zoom); placeholder: "System prompt" }
-            Caption { text: "Local models"; color: win.t.muted }
-            Btn { objectName: "localModels"; text: "Discover, load and unload models"; selected: true; onClicked: {panel.close();win.modelsPage.open()} }
             Btn {
                 objectName: "advancedBtn"
                 text: panel.advanced ? "▾  Advanced" : "▸  Advanced"
@@ -64,6 +63,9 @@ Sheet {
                 visible: panel.advanced
                 Layout.fillWidth: true
                 spacing: win.t.gap
+                Btn { objectName: "workspace"; text: "Filesystem access"; selected: true; onClicked: win.workspacePage.open() }
+                Caption { text: "Default instructions outside projects"; Layout.fillWidth: true }
+                Area { id: instructions; Layout.fillWidth: true; Layout.preferredHeight: Math.round(90*win.zoom); placeholder: "How should the assistant respond?" }
                 Caption { text: "API base · raw backend model ID"; color: win.t.muted }
                 Field { id: endpoint; Layout.fillWidth: true; placeholderText: "http://127.0.0.1:8080/v1"; onTextChanged: panel.choices=[] }
                 RowLayout {
@@ -92,6 +94,10 @@ Sheet {
                 }
             }
             RowLayout {
+                visible: panel.advanced || instructions.text!==win.s.cfg.prompt
+                         || endpoint.text!==win.s.cfg.endpoint || modelName.text!==win.s.cfg.model
+                         || temperature.text!==win.s.cfg.temperature || tokens.text!==win.s.cfg.max_tokens
+                         || capacity.text!==win.s.cfg.capacity || warnings.text!==win.s.cfg.warnings
                 Item { Layout.fillWidth: true }
                 Btn { text: "Cancel"; onClicked: panel.close() }
                 Btn {

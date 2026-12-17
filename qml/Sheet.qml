@@ -14,11 +14,7 @@ Popup {
     background: Rectangle {
         radius: win.t.radius*1.6
         color: win.s.glass ? "transparent" : win.t.dialog
-        Image {
-            anchors.fill: parent
-            source: win.s.glass ? "image://kvantum/dialog" : ""
-            sourceSize: Qt.size(Math.max(1,width),Math.max(1,height))
-        }
+        NativeSurface { element: "dialog" }
         border.color: win.t.border
         border.width: win.t.line
     }

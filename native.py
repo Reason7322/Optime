@@ -1,8 +1,8 @@
 """Render installed Kvantum artwork synchronously on the GUI thread."""
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, QSettings, QStandardPaths, Qt
-from PySide6.QtGui import QColor, QImage, QPainter, QPalette
+from PySide6.QtCore import QCoreApplication, QRectF, QSettings, QStandardPaths, Qt
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPalette
 from PySide6.QtQuick import QQuickImageProvider
 from PySide6.QtWidgets import (QDialog, QPushButton, QStyle, QStyleFactory,
                                QStyleOptionButton, QWidget)
@@ -51,6 +51,7 @@ class Glass(QQuickImageProvider):
                          onAccent=color(p.highlightedText()),disabled=p.color(QPalette.Disabled,QPalette.Text).name())
 
     def requestImage(self,key,size,requestedSize):
+        key,_,radius=key.partition('/')
         w=self.widgets[key]
         w.resize(requestedSize if requestedSize.isValid() else w.sizeHint().expandedTo(w.size()))
         image=QImage(w.size(),QImage.Format_ARGB32_Premultiplied)
@@ -62,6 +63,18 @@ class Glass(QQuickImageProvider):
                 self.style.drawControl(QStyle.CE_PushButtonBevel,option,painter,w)
             else:
                 self.style.drawPrimitive(QStyle.PE_Widget,option,painter,w)
+        # Clear the four outside corners after the style has painted. This
+        # also covers styles which replace the painter's clip internally.
+        if radius and float(radius)>0:
+            rect=QRectF(image.rect())
+            r=min(float(radius),rect.width()/2,rect.height()/2)
+            corners=QPainterPath()
+            corners.addRect(rect)
+            corners.addRoundedRect(rect,r,r)
+            with QPainter(image) as painter:
+                painter.setRenderHint(QPainter.Antialiasing)
+                painter.setCompositionMode(QPainter.CompositionMode_Clear)
+                painter.fillPath(corners,Qt.black)
         size.setWidth(image.width())
         size.setHeight(image.height())
         return image

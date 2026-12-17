@@ -109,6 +109,7 @@ ApplicationWindow {
             else timeline.restoreBookmark(saved)
         })
         box.input.forceActiveFocus()
+        return true
     }
     function bottom() { timeline.forceLayout(); timeline.positionViewAtEnd() }
     function send(body,id) {
@@ -257,7 +258,7 @@ ApplicationWindow {
             Item { Layout.fillWidth: true }
             Btn {
                 objectName: "projectSettings"
-                text: win.columnWidth>400*win.zoom ? "⚙ Settings" : "⚙"
+                text: win.columnWidth>400*win.zoom ? "⚙ Project settings" : "⚙"
                 hint: "Project settings"
                 onClicked: win.editProject(win.s.project)
             }
@@ -481,7 +482,13 @@ ApplicationWindow {
             component Choice: Btn { width: parent.width; alignLeft: true; onClicked: options.close() }
             Choice { visible: options.d.kind==="composer"; text: "Attach file"; objectName: "attach"; onClicked: attachmentPicker.open() }
             Choice { visible: options.d.kind==="project"; text: "New chat here"; onClicked: win.openChat(0,options.d.id) }
-            Choice { visible: options.d.kind==="project"; text: "Project settings"; onClicked: win.editProject(options.d) }
+            Choice {
+                objectName: "projectSources"
+                visible: options.d.kind==="project" || (options.d.kind==="chat" && !!options.d.project)
+                text: "Sources"
+                onClicked: if (win.openChat(0,options.d.kind==="project" ? options.d.id : options.d.project)) win.showingSources=true
+            }
+            Choice { objectName: "projectMenuSettings"; visible: options.d.kind==="project"; text: "Project settings"; onClicked: win.editProject(options.d) }
             Choice { visible: options.d.kind==="chat"; text: "Rename"; onClicked: { renameField.text=options.d.title; renameDialog.open() } }
             Choice { visible: options.d.kind==="chat"; objectName: "move"; text: "Move to project"; onClicked: moveDialog.open() }
             Choice { visible: options.d.kind==="chat" && options.d.id===win.s.cid; text: "Export conversation"; onClicked: files.choose("export") }
@@ -489,7 +496,7 @@ ApplicationWindow {
             Choice { visible: options.d.kind==="new"; text: "New project"; onClicked: win.editProject({}) }
             Choice { text: "Current instructions"; onClicked: win.inspect("") }
             Choice { text: "Memory"; onClicked: memoryPanel.open() }
-            Choice { text: "Settings"; onClicked: prefs.open() }
+            Choice { visible: options.d.kind!=="project"; text: "App settings"; onClicked: prefs.open() }
             Choice { visible: options.d.kind==="project"; text: "Delete project"; ink: win.t.danger; onClicked: confirmDelete.open() }
         }
     }
@@ -562,17 +569,18 @@ ApplicationWindow {
     }
     Sheet {
         id: projectDialog
+        objectName: "projectDialog"
         property int pid
         ColumnLayout {
             width: parent.width
             spacing: win.t.padding
             Caption { text: projectDialog.pid ? "Project settings" : "New project"; font.pixelSize: win.t.size+5*win.zoom }
             Field { id: projectName; objectName: "projectName"; Layout.fillWidth: true; placeholderText: "Project name" }
-            Caption { text: "Instructions" }
+            Caption { text: "Project instructions" }
             Area {
                 id: projectPrompt; objectName: "projectPrompt"
             Layout.fillWidth: true; Layout.preferredHeight: Math.min(210*zoom,win.height*0.28)
-                placeholder: "Applies to future requests here. Leave empty for no system prompt."
+                placeholder: "How should the assistant respond in this project?"
             }
             RowLayout {
                 Btn {

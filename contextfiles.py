@@ -62,7 +62,7 @@ class ContextFiles:
                     raise ValueError("Invalid workspace settings file")
                 self.data=self.validate(json.loads(self.config.read_text()))
             except Exception as exc:
-                self.error=f"Repair workspace grants in Settings: {exc}"
+                self.error=f"Check Settings → Advanced → Filesystem access: {exc}"
                 self.data=dict(roots=[],instructions=[])
 
     def validate(self,data):
@@ -117,7 +117,7 @@ class ContextFiles:
                     raise ValueError("Empty file")
                 sections.append(f"Startup · {path.name}\n{text}")
             except Exception as exc:
-                raise ValueError(f"Cannot load {row['path']} · {exc}. Check Settings → Workspace.") from exc
+                raise ValueError(f"Cannot load {row['path']} · {exc}. Check Settings → Advanced → Filesystem access.") from exc
         framed='\n\n'.join(sections)
         return ("The application supplied the files below automatically as current context. "
                 "They are already in the prompt; do not re-read them with tools.\n\n"+framed)
