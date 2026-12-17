@@ -9,7 +9,7 @@ Button {
     property int typeSize: win.t.size
     property bool alignLeft: false
     property int rounding: win.t.radius
-    implicitHeight: Math.max(36,typeSize+win.t.padding*1.6)
+    implicitHeight: Math.max(36*win.zoom,typeSize+win.t.padding*1.6)
     implicitWidth: Math.max(implicitHeight,Math.ceil(contentItem.implicitWidth)+2*padding+4)
     padding: win.t.padding*0.75
     hoverEnabled: true

@@ -6,12 +6,22 @@ from runtime import Runtime
 import threading
 import toolflow
 import time
-from PySide6.QtCore import QObject, Signal, Slot, QUrl
+from PySide6.QtCore import QObject, Signal, Slot, QUrl, Qt, QEvent
 from PySide6.QtGui import QGuiApplication
 from urllib.parse import urlsplit
 import appearance
 import archive
 import client
+
+CONVERSATION_TOOL=dict(type='function',function=dict(
+    name='search_conversations',
+    description=("Search the user's Optime conversation history for a subject. Returns ranked "
+                 "conversations with title, date, project and snippet. Use it for questions like "
+                 "'remember when we discussed X'. When the user corrects or clarifies the subject, "
+                 "search again with the clarified terms instead of reusing unrelated results."),
+    parameters=dict(type='object',properties=dict(
+        query=dict(type='string',description='Subject terms of the discussion')),
+        required=['query'],additionalProperties=False)))
 
 
 class Bridge(QObject):
@@ -25,6 +35,7 @@ class Bridge(QObject):
     received = Signal(str,str,str)
     imported = Signal(str)
     toolActivity = Signal(list)
+    zoomRequested = Signal(int)
 
     def __init__(self, library, theme_dir):
         super().__init__()
@@ -102,6 +113,15 @@ class Bridge(QObject):
 
     def draft_key(self):
         return ('chat',self.cid) if self.cid else ('project',self.pid)
+
+    def eventFilter(self,obj,event):
+        # Ctrl+wheel zooms the whole UI from anywhere, without consuming plain scroll.
+        if event.type()==QEvent.Type.Wheel:
+            delta=event.angleDelta().y()
+            if delta and event.modifiers() & Qt.ControlModifier:
+                self.zoomRequested.emit(1 if delta>0 else -1)
+                return True
+        return False
 
     @Slot(result='QVariantList')
     def attached(self):
@@ -245,6 +265,14 @@ class Bridge(QObject):
                 if value not in ('','off','low','high','xhigh'):
                     raise ValueError("Unsupported reasoning effort")
                 l.save(reasoning=value)
+            elif op=='zoom':
+                try:
+                    z=float(value)
+                except (TypeError,ValueError):
+                    raise ValueError("Invalid zoom")
+                if not 0.75<=z<=2.0:
+                    raise ValueError("Zoom must stay within 75–200%")
+                l.save(zoom=f"{z:.3f}")
             elif op=='selectModel':
                 if not isinstance(value,str) or not value.strip():
                     raise ValueError("Choose a model")
@@ -292,7 +320,7 @@ class Bridge(QObject):
                 self.toollog=[]
                 self.progress.emit('','')
                 self.cancel=threading.Event()
-                session=toolflow.Session(access,self.cancel) if access else None
+                session=toolflow.Session(access,self.cancel,self.lib.search_conversations) if extra else None
                 threading.Thread(target=self.generate,args=(cfg,payload,self.cancel,session),daemon=True).start()
             elif op=='export':
                 l.export(self.cid,value)
@@ -355,9 +383,8 @@ class Bridge(QObject):
             self.notice.emit(str(exc))
             return None,None
         access=prepared['access']
-        tools=access.tools() if access else []
-        if not tools:
-            return None,None
+        # Conversation search works even without filesystem roots.
+        tools=(access.tools() if access else [])+[CONVERSATION_TOOL]
         extra=dict(startup=prepared['identity'],policy=contextfiles.POLICY,
                    refs=prepared['refs'],tools=tools)
         return extra,access
@@ -375,6 +402,7 @@ class Bridge(QObject):
                     self.measurement.emit(stats.copy())
                     meter.tick=time.monotonic()
             # One completion per round; structured tool calls continue the same turn.
+            final=False
             while True:
                 stats=metrics.preflight(url,payload,cfg,cancel)
                 self.measurement.emit(stats.copy())
@@ -386,6 +414,10 @@ class Bridge(QObject):
                     payload['timings_per_token']=True
                 if meter is None:
                     meter=metrics.Meter(stats)
+                if final:
+                    # No more tools are offered; the model must answer from evidence.
+                    payload.pop('tools',None)
+                    payload['messages'].append(dict(role='user',content=toolflow.FINAL_NOTE))
                 calls=toolflow.Calls() if session else None
                 round_answer=''
                 for text,thought in client.stream(url,payload,cancel,observe,calls):
@@ -404,6 +436,12 @@ class Bridge(QObject):
                     break
                 if cancel.is_set():
                     break
+                if final:
+                    # Even a stray tool call ends the turn gracefully here.
+                    break
+                if session.exhausted(len(complete)):
+                    final=True
+                    continue
                 session.respond(payload['messages'],complete,round_answer)
                 self.toollog=list(session.activity)
                 self.toolActivity.emit(self.toollog[-30:])

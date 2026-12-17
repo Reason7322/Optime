@@ -7,7 +7,7 @@ Sheet {
     ColumnLayout {
         width: parent.width
         spacing: win.t.padding
-        Caption { text: "Context window"; font.pixelSize: win.t.size+5 }
+        Caption { text: "Context window"; font.pixelSize: win.t.size+5*win.zoom }
         Caption {
             Layout.fillWidth: true
             wrapMode: Text.Wrap; elide: Text.ElideNone

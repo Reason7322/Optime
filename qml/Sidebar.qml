@@ -24,11 +24,11 @@ Rectangle {
                 Layout.fillWidth: true
                 Layout.leftMargin: win.t.padding
                 text: "Optime"
-                font.pixelSize: win.t.size+5
+                font.pixelSize: win.t.size+5*win.zoom
                 font.weight: Font.DemiBold
             }
-            Btn { text: "⌕"; typeSize: 24; hint: "Search chats  Ctrl+K"; onClicked: rail.searching ? rail.clearSearch() : rail.find() }
-            Btn { text: "◫"; typeSize: 20; hint: "Hide sidebar  Ctrl+B"; onClicked: win.sidebar=false }
+            Btn { text: "⌕"; typeSize: 24*win.zoom; hint: "Search chats  Ctrl+K"; onClicked: rail.searching ? rail.clearSearch() : rail.find() }
+            Btn { text: "◫"; typeSize: 20*win.zoom; hint: "Hide sidebar  Ctrl+B"; onClicked: win.sidebar=false }
         }
         Field {
             id: search
@@ -71,7 +71,7 @@ Rectangle {
                     rightPadding: dots.visible ? dots.width+4 : win.t.padding
                     selected: row.project ? win.s.pid===row.d.id && !win.s.cid : row.chat && win.s.cid===row.d.id
                     enabled: row.d.kind!=="label"
-                    typeSize: win.t.size-1
+                    typeSize: win.t.size-1*win.zoom
                     text: row.project ? "     "+row.d.name :
                           row.chat ? (row.d.source ? "◷  " : "")+row.d.title :
                           row.d.kind==="label" ? "Chats" : row.d.kind==="more" ? "     Show more" : "     Show less"
@@ -100,7 +100,7 @@ Rectangle {
                     id: dots
                     anchors.right: parent.right
                     visible: (row.project || row.chat) && (over.hovered || action.activeFocus || activeFocus || action.selected)
-                    text: "•••"; typeSize: 11; hint: "Options"
+                    text: "•••"; typeSize: 11*win.zoom; hint: "Options"
                     onClicked: win.context(row.d,dots)
                 }
                 TapHandler {

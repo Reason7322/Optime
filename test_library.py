@@ -60,6 +60,32 @@ class Storage(unittest.TestCase):
         self.assertNotIn('chat_template_kwargs', payload)
         l.finish(m, 'OK', '', 'complete')
 
+    def test_conversation_search_ranks_by_relevance(self):
+        l = self.lib
+        work = l.project(0, 'Engineering', '')
+        # Overlapping vocabulary across an unrelated engineering chat and the
+        # actual casual discussion, plus a follow-up correction chat.
+        for title, body in [('HLTV rating project', 'CS2 HLTV rating pipeline and elo metrics for engineering.'),
+                            ('CS2 roster chats', 'We discussed the CS2 roster and matchmaking plans casually.'),
+                            ('Unrelated', 'Groceries and weekend hiking.')]:
+            c, m, _ = l.start(0, 0, body)
+            l.finish(m, 'ok', '', 'complete')
+            l.change('rename', c, title)
+        c, m, _ = l.start(0, work, 'CS2 roster discussion continued')
+        l.finish(m, 'ok', '', 'complete')
+        l.change('rename', c, 'CS2 roster chats')
+        results = l.search_conversations('CS2 roster discussion')
+        self.assertTrue(results)
+        self.assertEqual(results[0]['title'], 'CS2 roster chats')
+        self.assertEqual(results[0]['hits'], max(r['hits'] for r in results))
+        self.assertGreaterEqual(results[0]['hits'], results[-1]['hits'])
+        self.assertTrue(all(r['snippet'] for r in results))
+        # Clarified terms refine retrieval without topic-specific logic.
+        refined = l.search_conversations('matchmaking plans')
+        self.assertEqual(refined[0]['title'], 'CS2 roster chats')
+        self.assertEqual(l.search_conversations('zzz nothing'), [])
+        self.assertEqual(l.search_conversations(''), [])
+
     def test_branch(self):
         l = self.lib
         c, m, _ = l.start(0,0,'first')

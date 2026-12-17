@@ -16,7 +16,7 @@ Column {
         text: (checked ? "▾  " : "▸  ")+(message.live && !message.body ? "Thinking…" : "Reasoning")
         checkable: true
         ink: win.t.muted
-        typeSize: win.t.size-1
+        typeSize: win.t.size-1*win.zoom
     }
     TextEdit {
         visible: thinking.checked
@@ -28,7 +28,7 @@ Column {
         wrapMode: TextEdit.Wrap
         color: win.t.muted
         font.family: win.t.font
-        font.pixelSize: win.t.size-1
+        font.pixelSize: win.t.size-1*win.zoom
     }
     Repeater {
         model: message.m.files || []
@@ -83,9 +83,9 @@ Column {
                     Layout.leftMargin: win.t.padding
                     Layout.fillWidth: true
                     color: win.t.muted
-                    font.pixelSize: win.t.size-2
+                    font.pixelSize: win.t.size-2*win.zoom
                 }
-                Btn { text: "⧉  Copy code"; typeSize: win.t.size-2; onClicked: api.act("copy",{value:block.modelData.raw}) }
+                Btn { text: "⧉  Copy code"; typeSize: win.t.size-2*win.zoom; onClicked: api.act("copy",{value:block.modelData.raw}) }
             }
             Flickable {
                 x: block.code ? win.t.padding : 0
@@ -126,7 +126,7 @@ Column {
         visible: !message.user && !!stats && !!stats.input
         objectName: "stats"+message.m.id
         text: stats ? win.speed(stats) : ""
-        typeSize: win.t.size-2
+        typeSize: win.t.size-2*win.zoom
         ink: win.t.muted
         hint: "Generation and prompt performance"
         onClicked: win.statistics(stats)
@@ -134,21 +134,21 @@ Column {
     Row {
         x: message.user ? parent.width-width : 0
         visible: !message.live
-        Btn { text: "⧉"; typeSize: 18; hint: "Copy message"; ink: win.t.muted; onClicked: api.act("copy",{value:message.body}) }
+        Btn { text: "⧉"; typeSize: 18*win.zoom; hint: "Copy message"; ink: win.t.muted; onClicked: api.act("copy",{value:message.body}) }
         Btn {
             visible: !win.s.chat.source
             objectName: (message.user ? "edit" : "regen")+message.m.id
             text: message.user ? "✎" : "↻"
             hint: message.user ? "Edit in a new branch" : "Regenerate in a new branch"
-            typeSize: 19; ink: win.t.muted
+            typeSize: 19*win.zoom; ink: win.t.muted
             enabled: !win.s.busy
             onClicked: message.user ? win.editMessage(message.m) : win.send("",message.m.id)
         }
         Btn {
             visible: !!message.m.request
-            text: "ⓘ"; typeSize: 17; hint: "Instructions used"; ink: win.t.muted
+            text: "ⓘ"; typeSize: 17*win.zoom; hint: "Instructions used"; ink: win.t.muted
             onClicked: win.inspect(message.m.request)
         }
-        Caption { height: parent.height; text: message.m.stamp.slice(0,16).replace("T"," "); font.pixelSize: win.t.size-3; color: win.t.muted }
+        Caption { height: parent.height; text: message.m.stamp.slice(0,16).replace("T"," "); font.pixelSize: win.t.size-3*win.zoom; color: win.t.muted }
     }
 }

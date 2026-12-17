@@ -5,6 +5,7 @@ import memory
 import fcntl
 import json
 import os
+import re
 import sqlite3
 import time
 from pathlib import Path
@@ -27,7 +28,7 @@ COMMIT;
 """
 DEFAULTS = dict(endpoint="http://127.0.0.1:8080/v1", model="local", prompt="",
                 temperature="", max_tokens="", theme="Dark", warnings="75,90,95", capacity="", memory="on",
-                reasoning="")
+                reasoning="", zoom="")
 
 
 def new_file(path):
@@ -161,6 +162,33 @@ class Library(ArchiveWriter):
 
     def prompt(self, pid):
         return self.one("select prompt from projects where id=?", pid)[0] if pid else self.settings()['prompt']
+
+    def search_conversations(self,query,limit=6):
+        """General relevance-ranked search over the user's own conversation library.
+
+        No topic-specific logic: chats score by term frequency across messages,
+        so follow-up clarifications naturally refine results by their terms."""
+        terms=[w for w in re.split(r'\W+',str(query).lower()) if len(w)>2][:10]
+        if not terms:
+            return []
+        best={}
+        for row in self.rows("""select m.chat,m.body,c.title,c.project,c.activity,p.name as pname
+                                from messages m join chats c on c.id=m.chat
+                                left join projects p on p.id=c.project
+                                where m.role!='system'"""):
+            low=row['body'].lower()
+            hits=sum(low.count(t) for t in terms)
+            if not hits:
+                continue
+            current=best.get(row['chat'])
+            if current is None or hits>current['hits']:
+                positions=[low.find(t) for t in terms if low.find(t)>=0]
+                start=max(0,min(positions)-80) if positions else 0
+                best[row['chat']]=dict(id=row['chat'],title=row['title'],project=row['pname'] or '',
+                                       date=row['activity'],hits=hits,
+                                       snippet=' '.join(row['body'][start:start+240].split()))
+        ranked=sorted(best.values(),key=lambda r:(-r['hits'],-int(r['date'] or 0)))
+        return ranked[:limit]
 
     def effective(self,cid,pid,query,extra=None):
         prompt=self.prompt(pid)

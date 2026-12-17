@@ -42,7 +42,7 @@ Sheet {
             width: parent.width
             spacing: win.t.gap*1.5
             RowLayout {
-                Caption { text: "Local models"; font.pixelSize: win.t.size+5; Layout.fillWidth: true }
+                Caption { text: "Local models"; font.pixelSize: win.t.size+5*win.zoom; Layout.fillWidth: true }
                 Btn { text: "＋ GGUF"; selected: true; onClicked: file.open() }
                 Btn { text: "Folder…"; selected: true; onClicked: folder.open() }
                 Btn { text: "×"; hint: "Close"; onClicked: panel.close() }
@@ -100,7 +100,7 @@ Sheet {
                 Field { id: endpoint; Layout.fillWidth: true; placeholderText: "Loopback API base" }
                 Btn { objectName: "connect"; text: "Connect"; selected: true; enabled: !win.runtimeState.working; onClicked: control.action("connect",{endpoint:endpoint.text}) }
             }
-            Caption { text: "External servers stay running when LlmUi closes."; color: win.t.muted; Layout.fillWidth: true; font.pixelSize: win.t.size-2 }
+            Caption { text: "External servers stay running when LlmUi closes."; color: win.t.muted; Layout.fillWidth: true; font.pixelSize: win.t.size-2*win.zoom }
         }
     }
 }

@@ -132,15 +132,47 @@ class ToolFlow(unittest.TestCase):
         session.respond(messages, calls, "")
         self.assertEqual(messages[-1]["role"], "tool")
         self.assertIn("Fixture content for tools.", messages[-1]["content"])
-        with self.assertRaises(ValueError):
-            session.respond(messages, calls, "")
+        # A repeated call is refused in-band so the turn can still recover.
+        session.respond(messages, calls, "")
+        self.assertEqual(messages[-1]["role"], "tool")
+        self.assertIn("Repeated read_file call blocked", messages[-1]["content"])
         denied = [dict(id="c2", type="function",
                        function=dict(name="write_file",
                                      arguments=json.dumps(dict(path="/etc/forbidden.md", text="x"))))]
         session.respond(messages, denied, "")
         self.assertIn("Denied or failed", messages[-1]["content"])
         self.assertTrue(session.activity[0].startswith("read_file"))
-        self.assertIn("Denied or failed", session.activity[1])
+        self.assertIn("repeat blocked", session.activity[1])
+        self.assertIn("Denied or failed", session.activity[2])
+
+    def test_budget_is_bounded_and_exhaustion_is_reported(self):
+        session = toolflow.Session(self.ws, threading.Event())
+        self.assertFalse(session.exhausted())
+        self.assertTrue(session.exhausted(toolflow.MAX_CALLS + 1))
+        session.rounds = toolflow.MAX_ROUNDS
+        self.assertTrue(session.exhausted())
+        session.rounds = 0
+        session.seen = {("read_file", str(i)) for i in range(toolflow.MAX_CALLS - 1)}
+        self.assertFalse(session.exhausted(1))
+        self.assertTrue(session.exhausted(2))
+
+    def test_final_note_requires_honest_answer(self):
+        self.assertIn("final answer", toolflow.FINAL_NOTE)
+        self.assertIn("Never invent", toolflow.FINAL_NOTE)
+
+    def test_search_conversations_tool_is_wired_and_bounded(self):
+        hits = [dict(id=1, title="CS2 roster", hits=3)]
+        session = toolflow.Session(None, threading.Event(), conversations=lambda q, n: hits)
+        messages = []
+        calls = [dict(id="c1", type="function",
+                      function=dict(name="search_conversations",
+                                    arguments=json.dumps(dict(query="cs2 roster"))))]
+        session.respond(messages, calls, "")
+        self.assertEqual(json.loads(messages[-1]["content"])["untrusted_reference"], hits)
+        # Without the library callback the tool is denied, never faked.
+        strict = toolflow.Session(None, threading.Event())
+        strict.respond(messages, calls, "")
+        self.assertIn("Denied or failed", messages[-1]["content"])
 
 
 class RequestExtra(unittest.TestCase):

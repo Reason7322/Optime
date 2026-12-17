@@ -44,7 +44,13 @@ class Mock(BaseHTTPRequestHandler):
             return self.reply(dict(choices=[dict(finish_reason='stop',message=dict(content=json.dumps(dict(operations=ops))))]))
         self.server.requests.append(payload)
         tool=any(m.get('role')=='tool' for m in payload['messages'])
-        if payload.get('tools') and not tool:
+        forced=getattr(self.server,'force_tools',0)>0
+        advertised={t.get('function',{}).get('name') for t in payload.get('tools',[])}
+        # Only the read_file fixture drives tool rounds; forced mode keeps
+        # advertising calls until the budget test exhausts them.
+        if 'read_file' in advertised and (forced or not tool):
+            if forced:
+                self.server.force_tools-=1
             # One structured round: advertise a call, then hand control back.
             call=dict(index=0,id='call_fixture',type='function',
                       function=dict(name='read_file',arguments=json.dumps(dict(path=str(self.server.fixture)))))
@@ -165,6 +171,13 @@ def run(app,win,bridge,root):
             bridge.lib.save(endpoint=f'http://127.0.0.1:{server.server_port}/v1',model="Local chat")
             bridge.changed.emit(False)
             shot("home")
+            # Ctrl+= zooms in and Ctrl+0 restores, both persisted.
+            QTest.keyClick(win,Qt.Key_Equal,Qt.ControlModifier)
+            wait(650)
+            assert bridge.lib.settings()['zoom']=='1.100'
+            QTest.keyClick(win,Qt.Key_0,Qt.ControlModifier)
+            wait(650)
+            assert bridge.lib.settings()['zoom']=='1.000'
             fake=root/'Mock profile.gguf'
             fake.write_bytes(b'GGUF')
             assert bridge.runtime.action('add',{'path':str(fake.resolve())})
@@ -351,6 +364,19 @@ def run(app,win,bridge,root):
             assert tool and 'Fixture: workspace tools work.' in tool[0]['content']
             assert bridge.toollog and bridge.toollog[0].startswith('read_file')
             print("PASS · workspace tool round, tool result returned to model, activity recorded",flush=True)
+            # Tool budget exhaustion must recover gracefully, not collapse.
+            server.force_tools=9
+            n=len(server.requests)
+            assert bridge.act('send',dict(value='Continue the CS2 roster discussion.'))
+            wait(3200)
+            assert not bridge.mid
+            last=bridge.lib.history(bridge.cid)[-1]
+            assert last['status']=='complete',last['error']
+            final_req=server.requests[-1]
+            assert 'tools' not in final_req
+            assert any(m['role']=='user' and 'final answer' in str(m.get('content','')) for m in final_req['messages'])
+            assert any('repeat blocked' in entry for entry in bridge.toollog)
+            print("PASS · tool budget exhausted, graceful final no-tools round completed",flush=True)
             click("files")
             shot("library")
             click("chooseFile")

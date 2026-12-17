@@ -9,7 +9,7 @@ Popup {
     property var options: []
     property var caps: ({})
     property var labels: ({low:"Low",high:"High",xhigh:"Max"})
-    width: 320
+    width: Math.round(320*win.zoom)
     padding: win.t.gap*1.4
     modal: false
     focus: true
@@ -37,10 +37,10 @@ Popup {
     }
     contentItem: ColumnLayout {
         spacing: win.t.gap
-        Caption { text: "Model"; color: win.t.muted; font.pixelSize: win.t.size-1 }
+        Caption { text: "Model"; color: win.t.muted; font.pixelSize: win.t.size-1*win.zoom }
         ListView {
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(232,contentHeight)
+            Layout.preferredHeight: Math.min(Math.round(232*win.zoom),contentHeight)
             clip: true
             model: menu.options
             ScrollBar.vertical: ScrollBar {}
@@ -58,7 +58,7 @@ Popup {
         }
         Caption {
             visible: menu.options.some(o=>o.selected && !o.loaded)
-            Layout.fillWidth: true; wrapMode: Text.Wrap; color: win.t.muted; font.pixelSize: win.t.size-1
+            Layout.fillWidth: true; wrapMode: Text.Wrap; color: win.t.muted; font.pixelSize: win.t.size-1*win.zoom
             text: "The selected model is not running. Loading stays an explicit action."
         }
         Btn {
@@ -70,7 +70,7 @@ Popup {
             visible: !!(menu.caps.supports_reasoning_effort && menu.caps.reasoning_effort_levels?.length)
             Layout.fillWidth: true
             spacing: win.t.gap
-            Caption { text: "Reasoning"; color: win.t.muted; font.pixelSize: win.t.size-1 }
+            Caption { text: "Reasoning"; color: win.t.muted; font.pixelSize: win.t.size-1*win.zoom }
             Flow {
                 Layout.fillWidth: true
                 spacing: win.t.gap

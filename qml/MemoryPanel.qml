@@ -18,7 +18,7 @@ Sheet {
         width: parent.width
         spacing: win.t.gap
         RowLayout {
-            Caption { text: "Memory"; font.pixelSize: win.t.size+5; Layout.fillWidth: true }
+            Caption { text: "Memory"; font.pixelSize: win.t.size+5*win.zoom; Layout.fillWidth: true }
             Btn {
                 text: win.s.cfg.memory==="on" ? "Automatic · On" : "Automatic · Off"
                 selected: true
@@ -27,7 +27,7 @@ Sheet {
             Btn { text: "×"; hint: "Close"; onClicked: page.close() }
         }
         Caption {
-            Layout.fillWidth: true; color: win.t.muted; font.pixelSize: win.t.size-2
+            Layout.fillWidth: true; color: win.t.muted; font.pixelSize: win.t.size-2*win.zoom
             text: win.runtimeState.memoryStatus+"  ·  "+win.runtimeState.waiting+" pending"+(win.runtimeState.failed ? " · "+win.runtimeState.failed+" rejected" : "")
         }
         RowLayout {
@@ -56,12 +56,12 @@ Sheet {
                         onClicked: {page.editing=modelData.topic;topic.text=modelData.topic;fact.text=modelData.fact}
                     }
                     Btn {
-                        text: "History"; typeSize: win.t.size-2
+                        text: "History"; typeSize: win.t.size-2*win.zoom
                         onClicked: win.readText(modelData.topic,control.revisions(page.scope,modelData.topic).map(
                             r=>new Date(r.updated*1000).toLocaleString()+" · "+r.status+" · "+(r.source ? "Chat "+r.source : "Manual")+"\n"+r.fact).join("\n\n"))
                     }
                     Btn {
-                        text: "Delete"; ink: win.t.danger; typeSize: win.t.size-2
+                        text: "Delete"; ink: win.t.danger; typeSize: win.t.size-2*win.zoom
                         onClicked: if (control.action("memory",{scope:page.scope,topic:modelData.topic,fact:"",action:"delete"})) page.clear()
                     }
                 }

@@ -5,6 +5,7 @@ from pathlib import Path
 
 os.environ['QT_QPA_PLATFORM']='offscreen'
 from PySide6.QtGui import QGuiApplication
+from PySide6.QtCore import QEvent, Qt
 from library import Library
 from bridge import Bridge
 import appearance
@@ -91,3 +92,32 @@ class Integration(unittest.TestCase):
         self.assertIn(appearance.DARK['keyword'],blocks[1]['markup'])
         self.assertTrue(a.act('copy',dict(value=blocks[1]['raw'])))
         self.assertEqual(self.app.clipboard().text(),'print(32)\n')
+
+    def test_ctrl_wheel_zoom_filter(self):
+        a=self.api
+        seen=[]
+        a.zoomRequested.connect(seen.append)
+        class Wheel:
+            def __init__(self,delta,ctrl): self.d=delta; self.c=ctrl
+            def type(self): return QEvent.Type.Wheel
+            def angleDelta(self):
+                class P:
+                    def y(inner): return self.d
+                return P()
+            def modifiers(self): return self.c
+        # Ctrl+wheel up/down zoom; plain wheel is left to normal scrolling.
+        self.assertTrue(a.eventFilter(None,Wheel(120,Qt.ControlModifier)))
+        self.assertTrue(a.eventFilter(None,Wheel(-120,Qt.ControlModifier)))
+        self.assertFalse(a.eventFilter(None,Wheel(120,Qt.NoModifier)))
+        self.assertEqual(seen,[1,-1])
+
+    def test_zoom_persisted_and_bounded(self):
+        a=self.api
+        self.assertTrue(a.act('zoom',dict(value='1.25')))
+        self.assertEqual(self.lib.settings()['zoom'],'1.250')
+        self.assertTrue(a.act('zoom',dict(value='0.75')))
+        self.assertEqual(self.lib.settings()['zoom'],'0.750')
+        self.assertFalse(a.act('zoom',dict(value='0.5')))
+        self.assertFalse(a.act('zoom',dict(value='2.5')))
+        self.assertFalse(a.act('zoom',dict(value='abc')))
+        self.assertEqual(self.lib.settings()['zoom'],'0.750')

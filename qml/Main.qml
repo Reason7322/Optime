@@ -9,7 +9,19 @@ ApplicationWindow {
     visible: true
     title: s.cid ? s.chat.title+" · Optime" : "Optime"
     property var s: api.state()
-    property var t: s.palette
+    property real zoom: 1
+    property var t: zoomed(s.palette)
+    function zoomed(p) {
+        // Scale every numeric theme token so the whole UI follows the zoom.
+        const out = {}
+        for (const k in p) out[k] = (typeof p[k] === 'number' && k !== 'line') ? p[k] * zoom : p[k]
+        return out
+    }
+    function adjustZoom(v) {
+        zoom = Math.max(0.75, Math.min(2, v))
+        zoomTimer.restart()
+    }
+    Timer { id: zoomTimer; interval: 500; onTriggered: api.act('zoom', {value: zoom.toFixed(3)}) }
     property var runtimeState: control.info()
     property var usage: ({label:"Context",details:"Send a message to measure the effective request.",stats:{},warning:0})
     property var attachedFiles: api.attached()
@@ -50,7 +62,7 @@ ApplicationWindow {
     property var drafts: ({})
     property bool follow: true
     property var historyRows: api.history()
-    property int columnWidth: Math.min(780,main.width-2*t.padding*2)
+    property int columnWidth: Math.min(780*zoom,main.width-2*t.padding*2)
     color: t.bg
     font.family: t.font
     font.pixelSize: t.size
@@ -127,6 +139,7 @@ ApplicationWindow {
     function notify(str) { toastLabel.text=str; toast.open(); timeout.restart() }
     Connections {
         target: api
+        function onZoomRequested(dir) { win.adjustZoom(dir > 0 ? win.zoom * 1.1 : win.zoom / 1.1) }
         function onChanged(refreshHistory) {
             const y=timeline.contentY-timeline.originY
             win.s=api.state()
@@ -147,6 +160,11 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+,"; onActivated: prefs.open() }
     Shortcut { sequence: "Ctrl+End"; onActivated: {win.follow=true;win.bottom()} }
     Shortcut { sequence: "Ctrl+."; onActivated: api.act("stop",{}) }
+    Shortcut { sequence: "Ctrl++"; onActivated: win.adjustZoom(win.zoom*1.1) }
+    Shortcut { sequence: "Ctrl+="; onActivated: win.adjustZoom(win.zoom*1.1) }
+    Shortcut { sequence: "Ctrl+Shift+="; onActivated: win.adjustZoom(win.zoom*1.1) }
+    Shortcut { sequence: "Ctrl+-"; onActivated: win.adjustZoom(win.zoom/1.1) }
+    Shortcut { sequence: "Ctrl+0"; onActivated: win.adjustZoom(1) }
     Sidebar {
         id: rail
         z: 3
@@ -165,8 +183,8 @@ ApplicationWindow {
         RowLayout {
             id: top
             anchors { top: parent.top; left: parent.left; right: parent.right; margins: win.t.gap*1.5 }
-            Btn { visible: !win.sidebar; text: "◫"; hint: "Show sidebar"; typeSize: 22; onClicked: win.sidebar=true }
-            Btn { visible: !win.sidebar; text: "✎"; hint: "New chat"; typeSize: 20; onClicked: win.openChat(0,0) }
+            Btn { visible: !win.sidebar; text: "◫"; hint: "Show sidebar"; typeSize: 22*win.zoom; onClicked: win.sidebar=true }
+            Btn { visible: !win.sidebar; text: "✎"; hint: "New chat"; typeSize: 20*win.zoom; onClicked: win.openChat(0,0) }
             Btn {
                 objectName: "models"
                 text: win.s.cfg.name+(win.effortLabel() ? " · "+win.effortLabel() : "")+"  ⌄"
@@ -177,7 +195,7 @@ ApplicationWindow {
                 objectName: "context"
                 text: win.usage.label
                 Layout.maximumWidth: main.width*0.43
-                typeSize: win.t.size-2
+                typeSize: win.t.size-2*win.zoom
                 ink: win.usage.warning>=2 ? win.t.danger : win.usage.warning ? win.t.accent : win.t.muted
                 selected: !!win.usage.warning
                 hint: win.usage.label+" · Context window"
@@ -191,9 +209,9 @@ ApplicationWindow {
                 ink: win.t.muted
                 onClicked: win.openChat(0,win.s.pid)
             }
-            Btn { text: "ⓘ"; typeSize: 18; hint: "Current instructions"; onClicked: win.inspect("") }
+            Btn { text: "ⓘ"; typeSize: 18*win.zoom; hint: "Current instructions"; onClicked: win.inspect("") }
             Btn {
-                objectName: "chatOptions"; text: "•••"; hint: "Options"; typeSize: 12
+                objectName: "chatOptions"; text: "•••"; hint: "Options"; typeSize: 12*win.zoom
                 onClicked: win.context(win.s.cid ? Object.assign({kind:"chat"},win.s.chat) :
                     win.s.pid ? Object.assign({kind:"project"},win.s.project) : {kind:"new"},this)
             }
@@ -205,7 +223,7 @@ ApplicationWindow {
             y: box.y-height-win.t.padding*2
             horizontalAlignment: win.s.pid ? Text.AlignLeft : Text.AlignHCenter
             text: win.s.pid ? "▱  "+win.s.project.name : "Where should we begin?"
-            font.pixelSize: win.t.size+12
+            font.pixelSize: win.t.size+12*win.zoom
             font.weight: Font.Medium
         }
         Composer {
@@ -222,7 +240,7 @@ ApplicationWindow {
             anchors.bottom: parent.bottom
             anchors.bottomMargin: win.t.gap
             horizontalAlignment: Text.AlignHCenter
-            font.pixelSize: win.t.size-3
+            font.pixelSize: win.t.size-3*win.zoom
             color: win.t.muted
             text: win.s.chat.source ? "Read-only import  ·  "+win.s.chat.source : "Local models can make mistakes. Check important information."
         }
@@ -257,13 +275,13 @@ ApplicationWindow {
                                 Caption {
                                     width: parent.width
                                     text: (modelData.snippet || "").replace(/\s+/g," ")
-                                    font.pixelSize: win.t.size-1
+                                    font.pixelSize: win.t.size-1*win.zoom
                                     color: win.t.muted
                                 }
                             }
                         }
-                        Caption { text: modelData.date.slice(0,10); color: win.t.muted; font.pixelSize: win.t.size-2 }
-                        Btn { text: "•••"; typeSize: 11; onClicked: win.context(Object.assign({kind:"chat"},modelData),this) }
+                        Caption { text: modelData.date.slice(0,10); color: win.t.muted; font.pixelSize: win.t.size-2*win.zoom }
+                        Btn { text: "•••"; typeSize: 11*win.zoom; onClicked: win.context(Object.assign({kind:"chat"},modelData),this) }
                     }
                     Rectangle { width: parent.width; height: win.t.line; color: win.t.border }
                 }
@@ -333,7 +351,7 @@ ApplicationWindow {
         property var d: ({})
         parent: Overlay.overlay
         padding: win.t.gap
-        width: 245
+        width: Math.round(245*win.zoom)
         focus: true
         background: Rectangle { radius: win.t.radius; color: win.t.menu; border.color: win.t.border; border.width: win.t.line }
         Column {
@@ -382,12 +400,12 @@ ApplicationWindow {
         ColumnLayout {
             width: parent.width
             spacing: win.t.padding
-            Caption { text: projectDialog.pid ? "Project settings" : "New project"; font.pixelSize: win.t.size+5 }
+            Caption { text: projectDialog.pid ? "Project settings" : "New project"; font.pixelSize: win.t.size+5*win.zoom }
             Field { id: projectName; objectName: "projectName"; Layout.fillWidth: true; placeholderText: "Project name" }
             Caption { text: "Instructions" }
             Area {
                 id: projectPrompt; objectName: "projectPrompt"
-                Layout.fillWidth: true; Layout.preferredHeight: Math.min(210,win.height*0.28)
+            Layout.fillWidth: true; Layout.preferredHeight: Math.min(210*zoom,win.height*0.28)
                 placeholder: "Applies to future requests here. Leave empty for no system prompt."
             }
             RowLayout {
@@ -416,7 +434,7 @@ ApplicationWindow {
         id: confirmDelete
         ColumnLayout {
             width: parent.width
-            Caption { text: "Delete project and instructions?"; font.pixelSize: win.t.size+3; Layout.fillWidth: true }
+            Caption { text: "Delete project and instructions?"; font.pixelSize: win.t.size+3*win.zoom; Layout.fillWidth: true }
             Caption { text: "Chats will move outside projects and use the default prompt."; wrapMode: Text.Wrap; Layout.fillWidth: true }
             RowLayout {
                 Btn { text: "Cancel"; onClicked: confirmDelete.close() }
@@ -430,8 +448,8 @@ ApplicationWindow {
         property string mode
         ColumnLayout {
             width: parent.width
-            Caption { text: editor.mode; font.pixelSize: win.t.size+4 }
-            Area { id: content; objectName: "editContent"; Layout.fillWidth: true; Layout.preferredHeight: Math.min(300,win.height*0.45); readOnly: !editor.mid }
+            Caption { text: editor.mode; font.pixelSize: win.t.size+4*win.zoom }
+            Area { id: content; objectName: "editContent"; Layout.fillWidth: true; Layout.preferredHeight: Math.min(300*zoom,win.height*0.45); readOnly: !editor.mid }
             RowLayout {
                 Btn { text: "Close"; onClicked: editor.close() }
                 Btn { visible: !!editor.mid; objectName: "sendBranch"; text: "Send branch"; primary: true; onClicked: if (win.send(content.text,editor.mid)) editor.close() }
@@ -457,7 +475,7 @@ ApplicationWindow {
         ColumnLayout {
             width: parent.width
             spacing: win.t.padding
-            Caption { text: "Library & backups"; font.pixelSize: win.t.size+4 }
+            Caption { text: "Library & backups"; font.pixelSize: win.t.size+4*win.zoom }
             TextEdit { text: win.s.library; color: win.t.muted; readOnly: true; selectByMouse: true; wrapMode: TextEdit.Wrap; Layout.fillWidth: true }
             Flow {
                 Layout.fillWidth: true
@@ -506,5 +524,5 @@ ApplicationWindow {
         contentItem: Caption { id: toastLabel; wrapMode: Text.Wrap; elide: Text.ElideNone }
         Timer { id: timeout; interval: 6000; onTriggered: toast.close() }
     }
-    Component.onCompleted: box.input.forceActiveFocus()
+    Component.onCompleted: { zoom=Number(s.cfg.zoom)||1; box.input.forceActiveFocus() }
 }

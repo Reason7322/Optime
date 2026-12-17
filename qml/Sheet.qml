@@ -5,7 +5,7 @@ Popup {
     property int panelWidth: 530
     parent: Overlay.overlay
     anchors.centerIn: parent
-    width: Math.min(parent.width-32,panelWidth)
+    width: Math.min(parent.width-32,Math.round(panelWidth*win.zoom))
     height: Math.min(parent.height-40,implicitContentHeight+padding*2)
     modal: true
     focus: true

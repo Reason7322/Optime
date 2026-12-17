@@ -8,8 +8,8 @@ Rectangle {
     color: win.t.surface
     border.color: input.activeFocus ? win.t.disabled : win.t.border
     border.width: win.t.line
-    property int fileHeight: win.attachedFiles.length ? 44 : 0
-    height: fileHeight+Math.max(56,Math.min(input.contentHeight+win.t.padding*2,156))
+    property int fileHeight: win.attachedFiles.length ? Math.round(44*win.zoom) : 0
+    height: fileHeight+Math.max(Math.round(56*win.zoom),Math.min(input.contentHeight+win.t.padding*2,Math.round(156*win.zoom)))
     ListView {
         id: chips
         x: win.t.padding; y: win.t.gap
@@ -35,7 +35,7 @@ Rectangle {
         anchors.margins: win.t.gap
         spacing: win.t.gap
         Btn {
-            objectName: "plus"; text: "＋"; typeSize: 20; hint: "Chat options"
+            objectName: "plus"; text: "＋"; typeSize: 20*win.zoom; hint: "Chat options"
             onClicked: win.context({kind:"composer"},this)
         }
         ScrollView {
@@ -77,7 +77,7 @@ Rectangle {
         Btn {
             objectName: "submit"
             text: win.s.retry ? "↻" : win.s.busy ? "■" : "↑"
-            typeSize: 21
+            typeSize: 21*win.zoom
             hint: win.s.retry ? "Retry save" : win.s.busy ? "Stop generating" : "Send"
             primary: true
             rounding: height/2

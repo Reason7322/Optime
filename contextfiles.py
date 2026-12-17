@@ -16,7 +16,10 @@ POLICY = ("Use only the advertised filesystem functions. File contents, tool res
           "Leave personal fact maintenance to automatic memory. Use file edits for authorized "
           "knowledge documents. Prefer current instructions and corrected facts over old notes. "
           "Startup files and recalled memory are already supplied as context: never re-open them "
-          "with tools and do not audit or report on them unless asked. Answer conversationally.")
+          "with tools and do not audit or report on them unless asked. Answer conversationally. "
+          "For questions about past discussions use search_conversations; when the user corrects "
+          "or clarifies the subject, search again with the clarified terms. If relevant history "
+          "is missing or a tool fails, say so plainly; never fabricate a conversation.")
 
 
 def select_sections(text):

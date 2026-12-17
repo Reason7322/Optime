@@ -28,7 +28,7 @@ Sheet {
             width: parent.width
             spacing: win.t.gap*1.4
             RowLayout {
-                Caption { text: "Settings"; font.pixelSize: win.t.size+6; font.bold: true; Layout.fillWidth: true }
+                Caption { text: "Settings"; font.pixelSize: win.t.size+6*win.zoom; font.bold: true; Layout.fillWidth: true }
                 Btn { text: "×"; hint: "Close"; onClicked: panel.close() }
             }
             Caption { text: "Appearance"; color: win.t.muted }
@@ -46,7 +46,7 @@ Sheet {
             Caption { text: "Workspace"; color: win.t.muted }
             Btn { objectName: "workspace"; text: "Startup files and filesystem access"; selected: true; onClicked: win.workspacePage.open() }
             Caption { text: "Default instructions outside projects"; Layout.fillWidth: true }
-            Area { id: instructions; Layout.fillWidth: true; Layout.preferredHeight: 90; placeholder: "System prompt" }
+            Area { id: instructions; Layout.fillWidth: true; Layout.preferredHeight: Math.round(90*win.zoom); placeholder: "System prompt" }
             Caption { text: "Local models"; color: win.t.muted }
             Btn { objectName: "localModels"; text: "Discover, load and unload models"; selected: true; onClicked: {panel.close();win.modelsPage.open()} }
             Btn {
@@ -82,7 +82,7 @@ Sheet {
                 TextEdit {
                     Layout.fillWidth: true
                     readOnly: true; selectByMouse: true; wrapMode: TextEdit.Wrap
-                    color: win.t.muted; font.pixelSize: win.t.size-2
+                    color: win.t.muted; font.pixelSize: win.t.size-2*win.zoom
                     text: "JSON themes in "+win.s.directory+(win.s.themeErrors ? "\n"+win.s.themeErrors : "")
                 }
             }

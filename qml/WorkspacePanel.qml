@@ -36,7 +36,7 @@ Sheet {
             width: parent.width
             spacing: win.t.gap
             RowLayout {
-                Caption { text: "Workspace"; font.pixelSize: win.t.size+5; Layout.fillWidth: true }
+                Caption { text: "Workspace"; font.pixelSize: win.t.size+5*win.zoom; Layout.fillWidth: true }
                 Btn { text: "×"; hint: "Close"; onClicked: page.close() }
             }
             Caption {
@@ -51,7 +51,7 @@ Sheet {
             Caption { text: "Startup instructions" }
             ListView {
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.max(40,Math.min(160,page.instructions.length*40))
+                Layout.preferredHeight: Math.max(Math.round(40*win.zoom),Math.min(Math.round(160*win.zoom),page.instructions.length*40*win.zoom))
                 clip: true; model: page.instructions
                 ScrollBar.vertical: ScrollBar {}
                 Caption { visible: !count; text: "No startup files configured"; color: win.t.muted }
@@ -62,7 +62,7 @@ Sheet {
                     Caption { text: modelData.path; Layout.fillWidth: true }
                     Btn {
                         text: modelData.identity ? "Identity sections" : "Whole file"
-                        typeSize: win.t.size-2
+                        typeSize: win.t.size-2*win.zoom
                         hint: "Identity files contribute only the identity and communication headings"
                         onClicked: {
                             const rows=page.instructions.slice()
@@ -71,7 +71,7 @@ Sheet {
                         }
                     }
                     Btn {
-                        text: "×"; hint: "Remove"; typeSize: win.t.size-2; ink: win.t.danger
+                        text: "×"; hint: "Remove"; typeSize: win.t.size-2*win.zoom; ink: win.t.danger
                         onClicked: {
                             const rows=page.instructions.slice()
                             rows.splice(index,1)
@@ -93,14 +93,14 @@ Sheet {
                 }
                 Btn {
                     text: page.instructionIdentity ? "Identity ✓" : "Whole file"
-                    selected: true; typeSize: win.t.size-2
+                    selected: true; typeSize: win.t.size-2*win.zoom
                     onClicked: page.instructionIdentity=!page.instructionIdentity
                 }
             }
             Caption { text: "Workspace roots"; Layout.fillWidth: true }
             ListView {
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.max(40,Math.min(160,page.roots.length*40))
+                Layout.preferredHeight: Math.max(Math.round(40*win.zoom),Math.min(Math.round(160*win.zoom),page.roots.length*40*win.zoom))
                 clip: true; model: page.roots
                 ScrollBar.vertical: ScrollBar {}
                 Caption { visible: !count; text: "No workspace roots configured"; color: win.t.muted }
@@ -111,7 +111,7 @@ Sheet {
                     Caption { text: modelData.path; Layout.fillWidth: true }
                     Btn {
                         text: modelData.write ? "read + write" : "read only"
-                        typeSize: win.t.size-2; selected: true
+                        typeSize: win.t.size-2*win.zoom; selected: true
                         onClicked: {
                             const rows=page.roots.slice()
                             rows[index]=Object.assign({},rows[index],{write:!rows[index].write})
@@ -119,7 +119,7 @@ Sheet {
                         }
                     }
                     Btn {
-                        text: "×"; hint: "Remove"; typeSize: win.t.size-2; ink: win.t.danger
+                        text: "×"; hint: "Remove"; typeSize: win.t.size-2*win.zoom; ink: win.t.danger
                         onClicked: {
                             const rows=page.roots.slice()
                             rows.splice(index,1)
@@ -141,7 +141,7 @@ Sheet {
                 }
                 Btn {
                     text: page.rootWrite ? "writable ✓" : "read only"
-                    selected: true; typeSize: win.t.size-2
+                    selected: true; typeSize: win.t.size-2*win.zoom
                     onClicked: page.rootWrite=!page.rootWrite
                 }
             }
@@ -157,7 +157,7 @@ Sheet {
             Caption { text: "Tool activity · most recent requests"; color: win.t.muted; Layout.fillWidth: true }
             Caption {
                 visible: !page.state.activity.length
-                text: "No filesystem tool calls yet"; color: win.t.muted; font.pixelSize: win.t.size-2
+                text: "No filesystem tool calls yet"; color: win.t.muted; font.pixelSize: win.t.size-2*win.zoom
                 Layout.fillWidth: true; wrapMode: Text.Wrap
             }
             Repeater {
@@ -165,7 +165,7 @@ Sheet {
                 Caption {
                     required property string modelData
                     Layout.fillWidth: true; wrapMode: Text.Wrap; elide: Text.ElideNone
-                    font.pixelSize: win.t.size-2; color: win.t.muted
+                    font.pixelSize: win.t.size-2*win.zoom; color: win.t.muted
                     text: modelData
                 }
             }

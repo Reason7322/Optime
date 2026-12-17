@@ -45,6 +45,7 @@ def main():
         QMessageBox.critical(None,'Cannot open Optime library',f"{directory}\n{exc}\nCheck permissions and close other instances.")
         return 1
     bridge=Bridge(lib,directory/'themes')
+    app.installEventFilter(bridge)
     engine=QQmlApplicationEngine()
     engine.rootContext().setContextProperty('api',bridge)
     engine.rootContext().setContextProperty('control',bridge.runtime)

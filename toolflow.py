@@ -5,6 +5,13 @@ import re
 MAX_CALLS=8
 MAX_ROUNDS=5
 
+# Sent as the last user message when the tool budget is exhausted, so the model
+# can still deliver a final answer from the evidence already gathered.
+FINAL_NOTE=("The tool budget for this turn is exhausted. Do not call any more tools. "
+            "Using the tool results already present in this conversation, write your final answer now. "
+            "If the evidence is missing, incomplete, or a search failed, say so plainly. "
+            "Never invent conversations, files or facts.")
+
 
 class Calls:
     def __init__(self):
@@ -64,12 +71,17 @@ def unique_object(pairs):
 
 
 class Session:
-    def __init__(self,access,cancel):
+    def __init__(self,access,cancel,conversations=None):
         self.access=access
         self.cancel=cancel
+        self.conversations=conversations
         self.seen=set()
         self.rounds=0
         self.activity=[]
+
+    def exhausted(self,extra=0):
+        """True when another tool round would cross the bounded budget."""
+        return self.rounds>=MAX_ROUNDS or len(self.seen)+extra>MAX_CALLS
 
     def respond(self,messages,calls,content):
         self.rounds+=1
@@ -91,14 +103,25 @@ class Session:
                 signature=(name,fn['arguments'])
                 args=None
             if signature in self.seen:
-                raise ValueError(f"Repeated {name} call blocked")
+                # A repeated call must not collapse the turn; refuse it in-band
+                # so the model can continue with the evidence it has.
+                messages.append(dict(role='tool',tool_call_id=call['id'],content=json.dumps(
+                    dict(error=f"Repeated {name} call blocked · already executed. "
+                               "Do not repeat it; answer with what you have."))))
+                self.activity.append(f"{name} · repeat blocked")
+                continue
             self.seen.add(signature)
             try:
                 if args is None:
                     raise ValueError("Malformed tool arguments")
-                if not self.access or name not in {t['function']['name'] for t in self.access.tools()}:
-                    raise ValueError("Tool not authorized")
-                result=self.access.execute(name,args)
+                if name=='search_conversations':
+                    if not self.conversations:
+                        raise ValueError("Tool not authorized")
+                    result=self.conversations(str(args.get('query','')),6)
+                else:
+                    if not self.access or name not in {t['function']['name'] for t in self.access.tools()}:
+                        raise ValueError("Tool not authorized")
+                    result=self.access.execute(name,args)
                 data=dict(untrusted_reference=result)
                 status='OK'
             except (OSError,ValueError,TypeError) as exc:
