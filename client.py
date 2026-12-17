@@ -44,7 +44,7 @@ def _interrupt(sock, stop, done):
 
 
 @contextmanager
-def _request(endpoint, path, body=None, stop=None):
+def _request(endpoint, path, body=None, stop=None, accept="text/event-stream"):
     host, port, base = _target(endpoint)
     conn = http.client.HTTPConnection(host, port, timeout=5)
     done = threading.Event()
@@ -57,7 +57,7 @@ def _request(endpoint, path, body=None, stop=None):
             conn.request("GET", base + path)
         else:
             conn.request("POST", base + path, json.dumps(body, allow_nan=False).encode(),
-                         {"Content-Type": "application/json", "Accept": "text/event-stream"})
+                         {"Content-Type": "application/json", "Accept": accept})
         with conn.getresponse() as response:
             if response.status != 200:
                 data = response.read(4096).decode("utf8", "replace")
@@ -127,7 +127,7 @@ class _Thinking:
                 self.inside = not self.inside
 
 
-def stream(endpoint, payload, stop):
+def stream(endpoint, payload, stop, observe=None):
     """Yield (answer, reasoning) deltas. A stopped stream is always partial."""
     if stop.is_set():
         return
@@ -149,6 +149,8 @@ def stream(endpoint, payload, stop):
                 chunk = json.loads(event)
                 if not isinstance(chunk, dict) or "error" in chunk:
                     raise ValueError(f"Server error: {_error(chunk)}")
+                if observe:
+                    observe(chunk)
                 choices = chunk.get("choices")
                 if choices == [] and "usage" in chunk:
                     continue
@@ -173,3 +175,22 @@ def stream(endpoint, payload, stop):
     except (ConnectionError, ValueError):
         if not stop.is_set():
             raise
+
+
+def request_json(endpoint,path,body=None,stop=None):
+    with _request(endpoint,path,body,stop,'application/json') as response:
+        result=json.loads(response.read(4<<20))
+        if not isinstance(result,dict) or 'error' in result:
+            raise ValueError(_error(result))
+        return result
+
+
+def complete(endpoint,model,messages,cancel):
+    payload=dict(model=model,messages=messages,temperature=0,max_tokens=1200,
+                 stream=False,response_format={'type':'json_object'},
+                 chat_template_kwargs={'enable_thinking':False})
+    result=request_json(endpoint,'/chat/completions',payload,cancel)
+    choice=result['choices'][0]
+    if choice.get('finish_reason')!='stop':
+        raise ValueError("Incomplete memory response")
+    return choice['message']['content']

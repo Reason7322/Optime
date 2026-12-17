@@ -1,0 +1,147 @@
+"""Explicit one-child llama.cpp lifecycle. Never signal a discovered process."""
+import fcntl
+import json
+import os
+import socket
+import subprocess
+import threading
+import time
+from pathlib import Path
+import client
+
+ROOT=Path.home()/'Models'
+SERVER=ROOT/'llama.cpp/llama-b12973/llama-server'
+SWIFT=ROOT/'Swift/models/ukisai_Swift-Qwen4-35B-A3B-Q4_K_M.gguf'
+ORIGINAL=Path.home()/'.lmstudio/models/ggml-org/Qwen4-35B-A3B-GGUF/Qwen4-35B-A3B-Q4_K_M.gguf'
+
+
+def profile(path):
+    swift=path==SWIFT
+    original=path==ORIGINAL
+    return dict(path=str(path),port=8082 if swift else 8081 if original else 8080,
+                context=393216 if swift else 225280 if original else 8192,
+                moe=23 if swift else 25 if original else 0,threads=6,gpu=99,reasoning=swift or original)
+
+
+def validate(cfg):
+    p=Path(cfg['path'])
+    if not p.is_absolute() or p.suffix.lower()!='.gguf' or p.is_symlink() or not p.is_file():
+        raise ValueError("Choose an existing GGUF file")
+    for k,lo,hi in [('context',512,1048576),('port',1024,65535),('threads',1,128),('moe',0,256),('gpu',0,999)]:
+        if type(cfg[k]) is not int or not lo<=cfg[k]<=hi:
+            raise ValueError(f"{k} must be {lo}–{hi}")
+    return cfg
+
+
+def discover(path):
+    p=Path(path)
+    if not p.is_absolute() or p.is_symlink():
+        raise ValueError("Choose a local file or directory")
+    found=[profile(x) for x in (sorted(p.glob('*.gguf')) if p.is_dir() else [p])
+           if x.is_file() and not x.is_symlink() and x.suffix.lower()=='.gguf']
+    if not found:
+        raise ValueError("No GGUF files found")
+    return found
+
+
+def command(cfg):
+    validate(cfg)
+    threads=str(cfg['threads'])
+    args=[str(SERVER),'-m',cfg['path'],'--load-mode','mmap','--lazy-mode','on',
+          '-ngl',str(cfg['gpu']),'-c',str(cfg['context']),'-fa','on','-b','512','-ub','256',
+          '-np','1','-t',threads,'-tb',threads,'--jinja','--host','127.0.0.1','--port',str(cfg['port'])]
+    if cfg['moe']:
+        args+=['--n-cpu-moe',str(cfg['moe'])]
+    if cfg['reasoning']:
+        args+=['-ot','per_layer_token_embd=CPU','--cache-type-k','q4_0','--cache-type-v','q4_0',
+               '--reasoning','on','--temp','1.0','--top-p','0.95','--top-k','20','--min-p','0.0',
+               '--presence-penalty','0.0','--repeat-penalty','1.0']
+    return args
+
+
+def other_server():
+    for comm in Path('/proc').glob('[0-9]*/comm'):
+        try:
+            if comm.read_text().strip()=='llama-server':
+                return True
+        except (OSError,UnicodeError):
+            continue
+    return False
+
+
+def available(cfg):
+    ram=int(next(x.split()[1] for x in Path('/proc/meminfo').read_text().splitlines() if x.startswith('MemAvailable:')))*1024
+    gpu=0
+    if cfg['gpu']:
+        for total in Path('/sys/class/drm').glob('card*/device/mem_info_vram_total'):
+            gpu=max(gpu,int(total.read_text())-int(total.with_name('mem_info_vram_used').read_text()))
+    if ram+gpu<Path(cfg['path']).stat().st_size+2*1024**3:
+        raise ValueError("Insufficient available RAM + VRAM for weights and headroom")
+
+
+class Manager:
+    def __init__(self,folder):
+        self.folder=folder
+        self.child=None
+        self.lock=None
+        self.guard=threading.Lock()
+        self.stop=threading.Event()
+        self.endpoint=''
+
+    def owned(self):
+        return self.child is not None and self.child.poll() is None
+
+    def start(self,cfg):
+        with self.guard:
+            if self.owned():
+                raise ValueError("Unload the owned model first")
+            args=command(cfg)
+            if not os.access(SERVER,os.X_OK):
+                raise ValueError(f"Missing llama-server at {SERVER}")
+            lock=open(SERVER,'rb')
+            try:
+                fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                if other_server():
+                    raise ValueError("Another llama-server is active. Connect instead.")
+                available(cfg)
+                with socket.socket() as test:
+                    test.bind(('127.0.0.1',cfg['port']))
+                # Do not let the AppImage's bundled libraries override the Vulkan build.
+                env={k:v for k,v in os.environ.items() if not k.startswith(('LD_','LLAMA_ARG_','PYTHON','QT_','QML'))}
+                with (self.folder/'llama.log').open('wb') as log:
+                    self.child=subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=log,
+                        stderr=subprocess.STDOUT,env=env,start_new_session=True)
+                self.lock=lock
+                self.endpoint=f"http://127.0.0.1:{cfg['port']}/v1"
+            except Exception:
+                lock.close()
+                raise
+
+    def unload(self):
+        self.stop.set()
+        with self.guard:
+            if self.owned():
+                self.child.terminate()
+                self.child.wait(timeout=12)
+            if self.lock:
+                self.lock.close()
+                self.lock=None
+            self.child=None
+            self.endpoint=''
+
+    def ready(self):
+        deadline=time.monotonic()+300
+        while not self.stop.wait(.5):
+            if not self.owned():
+                raise ValueError(f"Server exited. See {self.folder}/llama.log")
+            try:
+                data=client.request_json(self.endpoint[:-3],'/health')
+                if data.get('status')=='ok':
+                    names=client.models(self.endpoint)
+                    if names and self.owned():
+                        return self.endpoint,names[0]
+            except (OSError,ValueError):
+                continue
+            if time.monotonic()>deadline:
+                raise TimeoutError("Loading timed out")
+        raise ValueError("Loading cancelled")

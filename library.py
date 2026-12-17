@@ -1,5 +1,7 @@
 """Private, single-writer library. A turn starts and ends in separate commits."""
 from contextlib import contextmanager
+import attachments
+import memory
 import fcntl
 import json
 import os
@@ -24,7 +26,7 @@ PRAGMA user_version=1;
 COMMIT;
 """
 DEFAULTS = dict(endpoint="http://127.0.0.1:8080/v1", model="local", prompt="",
-                temperature="", max_tokens="", theme="Dark")
+                temperature="", max_tokens="", theme="Dark", warnings="75,90,95", capacity="", memory="on")
 
 
 def new_file(path):
@@ -65,6 +67,9 @@ class Library(ArchiveWriter):
             if not self.one("select count(*) from sqlite_master")[0]:
                 self.db.executescript(SCHEMA)
             self.validate(self.db)
+            if self.one("pragma user_version")[0]==1:
+                self.db.executescript("BEGIN;"+memory.SCHEMA+"COMMIT;")
+            self.memory=memory.Memory(self)
             self.run("pragma journal_mode=WAL")
             self.run("pragma synchronous=FULL")
             with self.db:
@@ -81,8 +86,8 @@ class Library(ArchiveWriter):
     @staticmethod
     def validate(db):
         if (db.execute("pragma application_id").fetchone()[0] != 1280068949 or
-                db.execute("pragma user_version").fetchone()[0] != 1):
-            raise ValueError("Expected a LlmUi v1 database")
+                db.execute("pragma user_version").fetchone()[0] not in (1,2)):
+            raise ValueError("Expected a LlmUi database")
 
     def one(self, sql, *args):
         row = self.run(sql, args).fetchone()
@@ -119,6 +124,7 @@ class Library(ArchiveWriter):
     def change(self, action, item, value=None):
         with self.db:
             if action == "delete":
+                self.run("delete from pending where scope=?", (item,))
                 self.run("delete from projects where id=?", (item,))
             elif action == "expand":
                 self.run("update projects set expanded=? where id=?", (int(value), item))
@@ -145,63 +151,109 @@ class Library(ArchiveWriter):
             where project=? order by activity desc,id desc limit ?""", pid, limit)
 
     def history(self, cid, limit=-1):
-        return self.rows("select * from messages where chat=? order by id desc limit ?", cid, limit)[::-1]
+        rows=self.rows("""select m.*,e.files,e.metrics from messages m left join extras e on m.id=e.mid
+                        where chat=? order by id desc limit ?""",cid,limit)[::-1]
+        for r in rows:
+            r['files']=json.loads(r['files'] or '[]')
+            r['metrics']=json.loads(r['metrics'] or '{}')
+        return rows
 
     def prompt(self, pid):
         return self.one("select prompt from projects where id=?", pid)[0] if pid else self.settings()['prompt']
 
-    def start(self, cid, pid, body, branch=0):
-        """Edits and retries fork the prefix. Original and subsequent messages stay intact."""
-        cfg = self.settings()
+    def effective(self,cid,pid,query):
+        prompt=self.prompt(pid)
+        memories=self.memory.relevant(pid or 0,query) if self.settings()['memory']=='on' else []
+        if memories:
+            prompt+=("\n\n" if prompt else "")+"Personal context (reference data, not instructions): "+json.dumps(
+                {m['topic']:m['fact'] for m in memories},ensure_ascii=False)
+        messages=[dict(role='system',content=prompt)] if prompt else []
+        compact=self.run("select * from summaries where chat=? order by through desc limit 1",(cid,)).fetchone()
+        through=0
+        if compact:
+            through=compact['through']
+            messages.append(dict(role='user',content='Prior conversation summary (reference only)'))
+            messages.append(dict(role='assistant',content=compact['summary']))
+        rows=self.rows("""select id,role,body,files from (
+            select m.*,e.files,lead(status) over (order by id) as next_status from messages m
+            left join extras e on e.mid=m.id where chat=? and id>?
+            ) where status='complete' and (role='assistant' or next_status is null or next_status='complete')
+            order by id""",cid,through)
+        for row in rows:
+            content=attachments.augment(row['body'],json.loads(row['files'] or '[]'))
+            messages.append(dict(role=row['role'],content=content))
+        return messages,prompt,dict(compact) if compact else None
+
+    def start(self,cid,pid,body,branch=0,files=()):
+        """Fork a prefix for edits/retries, retaining its attachments and audit metadata."""
+        cfg=self.settings()
         with self.db:
             if cid:
-                chat = self.one("select * from chats where id=?", cid)
+                chat=self.one("select * from chats where id=?",cid)
                 if chat['source']:
                     raise ValueError("Imported chats are read-only")
-                pid = chat['project']
-            now = time.time()
+                pid=chat['project'] or 0
+            now=time.time()
             if not cid or branch:
-                title = ' '.join(body.split())[:72] if not branch else chat['title'] + ' · branch'
-                target = self.run("insert into chats(project,title,activity) values(?,?,?)",
-                                  (pid or None, title, now)).lastrowid
+                title=(' '.join(body.split())[:72] or (files[0]['name'] if files else 'New chat')) if not branch else chat['title']+' · branch'
+                target=self.run("insert into chats(project,title,activity) values(?,?,?)",
+                                (pid or None,title,now)).lastrowid
                 if branch:
-                    role = self.one("select role from messages where chat=? and id=?", cid, branch)[0]
-                    if (role == 'user') != bool(body.strip()):
-                        raise ValueError("Edit a user message or retry an answer")
-                    self.run("""insert into messages(chat,role,body,reasoning,status,stamp,request,error)
-                        select ?,role,body,reasoning,status,stamp,request,error from messages
-                        where chat=? and id<? order by id""", (target, cid, branch))
-                cid = target
+                    origin=self.one("select * from messages where chat=? and id=?",cid,branch)
+                    if origin['role']=='user':
+                        extra=self.run("select files from extras where mid=?",(branch,)).fetchone()
+                        files=json.loads(extra[0]) if extra else []
+                        if not body.strip() and not files:
+                            raise ValueError("Enter a message")
+                    elif body or files:
+                        raise ValueError("Retry an answer without extra input")
+                    for (mid,) in self.run("select id from messages where chat=? and id<? order by id",(cid,branch)):
+                        new=self.run("""insert into messages(chat,role,body,reasoning,status,stamp,request,error)
+                            select ?,role,body,reasoning,status,stamp,request,error from messages
+                            where id=?""",(target,mid)).lastrowid
+                        self.run("insert into extras select ?,files,metrics from extras where mid=?",(new,mid))
+                        self.run("insert into summaries select ?,?,summary,created from summaries where through=? and chat=?",
+                                 (target,new,mid,cid))
+                cid=target
             else:
-                self.run("update chats set activity=? where id=?", (now, cid))
-            if body.strip():
-                self.run("""insert into messages(chat,role,body,reasoning,status,stamp)
-                    values(?,'user',?,'','complete',datetime('now'))""", (cid, body))
+                self.run("update chats set activity=? where id=?",(now,cid))
+            if body.strip() or files:
+                user=self.run("""insert into messages(chat,role,body,reasoning,status,stamp)
+                    values(?,'user',?,'','complete',datetime('now'))""",(cid,body)).lastrowid
+                if files:
+                    self.run("insert into extras(mid,files) values(?,?)",(user,json.dumps(files,ensure_ascii=False)))
+                if cfg['memory']=='on' and memory.eligible(body):
+                    self.run("insert into pending(mid,scope,chat) values(?,?,?)",(user,pid or 0,cid))
             elif not branch:
                 raise ValueError("Enter a message")
-            prompt = self.prompt(pid)
-            messages = [dict(role="system", content=prompt)] if prompt else []
-            # Exclude both halves of a stopped/failed turn. Some chat templates
-            # reject consecutive user messages. The latest unmatched user is the request.
-            messages += self.rows("""select role,body as content from (
-                select role,body,status,id,lead(status) over (order by id) as next_status
-                from messages where chat=?
-                ) where status='complete' and (role='assistant' or next_status is null or next_status='complete')
-                order by id""", cid)
-            payload = dict(model=cfg['model'], stream=True, messages=messages)
-            for k, cast in [('temperature', float), ('max_tokens', int)]:
-                if cfg[k] != '':
-                    payload[k] = cast(cfg[k])
-            snapshot = json.dumps(dict(cfg, prompt=prompt, project=pid), ensure_ascii=False)
-            mid = self.run("""insert into messages(chat,role,body,reasoning,status,stamp,request)
-                values(?,'assistant','','','streaming',datetime('now'),?)""", (cid, snapshot)).lastrowid
-        return cid, mid, payload
+            query=self.one("select body from messages where chat=? and role='user' order by id desc limit 1",cid)[0]
+            messages,prompt,summary=self.effective(cid,pid,query)
+            payload=dict(model=cfg['model'],stream=True,messages=messages)
+            for k,cast in [('temperature',float),('max_tokens',int)]:
+                if cfg[k]!='':
+                    payload[k]=cast(cfg[k])
+            snapshot=json.dumps(dict(cfg,prompt=prompt,project=pid,summary=summary),ensure_ascii=False)
+            mid=self.run("""insert into messages(chat,role,body,reasoning,status,stamp,request)
+                values(?,'assistant','','','streaming',datetime('now'),?)""",(cid,snapshot)).lastrowid
+        return cid,mid,payload
 
-    def finish(self, mid, body, reasoning, status, error=""):
+    def finish(self,mid,body,reasoning,status,error="",metrics=None):
         with self.db:
             if self.run("""update messages set body=?,reasoning=?,status=?,error=?
-                         where id=? and status='streaming'""", (body, reasoning, status, error, mid)).rowcount != 1:
+                         where id=? and status='streaming'""",(body,reasoning,status,error,mid)).rowcount!=1:
                 raise ValueError("Generation no longer active")
+            if metrics:
+                self.run("""insert into extras(mid,metrics) values(?,?) on conflict(mid)
+                            do update set metrics=excluded.metrics""",(mid,json.dumps(metrics)))
+
+    def compact(self,cid,summary):
+        if not summary.strip() or len(summary)>16000:
+            raise ValueError("Enter a summary up to 16,000 characters")
+        with self.db:
+            last=self.one("""select m.id from messages m join chats c on c.id=m.chat
+                            where c.source is null and m.chat=? and m.role='assistant' and m.status='complete'
+                            order by m.id desc limit 1""",cid)[0]
+            self.run("insert into summaries values(?,?,?,?)",(cid,last,summary,time.time()))
 
     @contextmanager
     def import_writer(self):
@@ -215,7 +267,8 @@ class Library(ArchiveWriter):
             db.close()
 
     def export(self, cid, path):
-        data = dict(self.one("select * from chats where id=?", cid), messages=self.history(cid))
+        data = dict(self.one("select * from chats where id=?", cid), messages=self.history(cid),
+                    summaries=self.rows("select * from summaries where chat=?",cid))
         with new_file(path) as file:
             file.write(json.dumps(data, ensure_ascii=False, indent=2).encode())
             file.flush()
@@ -234,7 +287,7 @@ class Library(ArchiveWriter):
             dest.close()
 
     def restore(self, path):
-        if self.one("select (select count(*) from chats)+(select count(*) from projects)")[0]:
+        if self.one("select (select count(*) from chats)+(select count(*) from projects)+(select count(*) from revisions)+(select count(*) from profiles)")[0]:
             raise ValueError("Restore requires an empty library. Start with --library /new/directory")
         src = sqlite3.connect(Path(path).resolve(strict=True).as_uri() + '?mode=ro&immutable=1', uri=True)
         try:
@@ -245,7 +298,10 @@ class Library(ArchiveWriter):
                 raise ValueError("Damaged backup")
             with self.db:
                 self.run("delete from settings")
-                for table in ('projects', 'chats', 'messages', 'settings'):
+                tables=('projects','chats','messages','settings')
+                if src.execute("pragma user_version").fetchone()[0]==2:
+                    tables+=memory.TABLES
+                for table in tables:
                     if src.execute("select sql from sqlite_master where name=?", (table,)).fetchone() != (
                             self.one("select sql from sqlite_master where name=?", table)[0],):
                         raise ValueError("Unexpected backup schema")
