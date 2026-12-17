@@ -68,7 +68,7 @@ Sheet {
             GridLayout {
                 columns: 2; visible: panel.advanced
                 Caption { text: "Server port" }
-                Field { id: port; Layout.fillWidth: true }
+                Field { objectName: "modelPort"; id: port; Layout.fillWidth: true }
                 Caption { text: "Context tokens" }
                 Field { objectName: "modelCapacity"; id: capacity; Layout.fillWidth: true }
                 Caption { text: "CPU threads" }
@@ -84,11 +84,13 @@ Sheet {
                 Btn { objectName: "parameters"; text: panel.advanced ? "Hide parameters" : "Parameters"; enabled: !!panel.selectedPath; onClicked: panel.advanced=!panel.advanced }
                 Item { Layout.fillWidth: true }
                 Btn {
+                    objectName: "unloadModel"
                     text: win.runtimeState.working ? "Cancel load" : "Unload"
                     enabled: win.runtimeState.owned || win.runtimeState.status.startsWith("Loading")
                     onClicked: control.action(win.runtimeState.working ? "cancel":"unload",{})
                 }
                 Btn {
+                    objectName: "loadModel"
                     primary: true; text: "Load"
                     enabled: !!panel.selectedPath && !win.runtimeState.owned && !win.runtimeState.working
                     onClicked: control.action("load",panel.profile())

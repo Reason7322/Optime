@@ -1,0 +1,68 @@
+"""Linux process, socket and readiness checks. Never start a model."""
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import models
+
+
+class LoaderTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def test_real_zombie(self):
+        # Expose just our child to the detector, even on a busy machine.
+        child = subprocess.Popen([sys.executable, '-I', '-c',
+            "import ctypes; assert ctypes.CDLL(None).prctl(15,b'llama-server',0,0,0)==0"])
+        try:
+            result = os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
+            self.assertEqual(result.si_status, 0)
+            proc = Path('/proc') / str(child.pid)
+            self.assertEqual((proc/'comm').read_text().strip(), 'llama-server')
+            self.assertIn('State:\tZ', (proc/'status').read_text())
+            (self.root/str(child.pid)).symlink_to(proc)
+            with patch('models.Path', return_value=self.root):
+                self.assertFalse(models.other_server())
+        finally:
+            child.wait()
+
+    def test_mixed_processes(self):
+        with patch('models.Path', return_value=self.root):
+            for pid,state in enumerate(['Z','X','x','S']):
+                entry = self.root/str(pid)
+                entry.mkdir()
+                (entry/'status').write_text(f'Name:\tllama-server\nState:\t{state} (fixture)\n')
+                self.assertEqual(bool(models.other_server()), state=='S')
+
+    def test_listener_without_server_is_not_owned(self):
+        manager = models.Manager(self.root)
+        with socket.socket() as listener:
+            listener.bind(('127.0.0.1',0))
+            listener.listen()
+            port = listener.getsockname()[1]
+            with (patch('models.SERVER',Path(sys.executable)),patch('models.command'),
+                  patch('models.available'),patch('models.other_server',return_value=False),
+                  patch('models.subprocess.Popen') as spawn):
+                with self.assertRaisesRegex(ValueError, 'port .*in use'):
+                    manager.start(dict(port=port))
+                spawn.assert_not_called()
+            manager.unload()
+            self.assertTrue(listener.getsockopt(socket.SOL_SOCKET,socket.SO_ACCEPTCONN))
+
+    def test_ready_requires_health_and_advertised_model(self):
+        manager = models.Manager(self.root)
+        manager.endpoint = 'http://127.0.0.1:8082/v1'
+        with (patch.object(manager,'owned',return_value=True),
+              patch.object(manager.stop,'wait',return_value=False),
+              patch('client.request_json',side_effect=[{'status':'loading'},{'status':'ok'},{'status':'ok'}]) as health,
+              patch('client.models',side_effect=[[],['fixture']]) as names):
+            self.assertEqual(manager.ready(),(manager.endpoint,'fixture'))
+            self.assertEqual(health.call_count,3)
+            self.assertEqual(names.call_count,2)

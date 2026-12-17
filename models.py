@@ -1,4 +1,5 @@
 """Explicit one-child llama.cpp lifecycle. Never signal a discovered process."""
+import errno
 import fcntl
 import os
 import socket
@@ -61,11 +62,21 @@ def command(cfg):
 
 
 def other_server():
-    for comm in Path('/proc').glob('[0-9]*/comm'):
+    """Return a live candidate PID for the resource guard, not API readiness."""
+    for status in Path('/proc').glob('[0-9]*/status'):
         try:
-            if comm.read_text().strip()=='llama-server':
-                return True
-        except (OSError,UnicodeError):
+            # One snapshot avoids pairing an old comm with a reused PID's state.
+            with status.open('rb') as stream:
+                if stream.readline().rstrip()!=b'Name:\tllama-server':
+                    continue
+                for line in stream:
+                    if line.startswith(b'State:'):
+                        state=line.split()[1:2]
+                        if state and state[0] not in (b'Z',b'X',b'x'):
+                            return int(status.parent.name)
+                        break
+        except OSError:
+            # The process may have disappeared while enumerating /proc.
             continue
     return False
 
@@ -105,13 +116,21 @@ class Manager:
             lock=open(SERVER,'rb')
             try:
                 fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-                if other_server():
-                    raise ValueError("Another llama-server is active. Connect instead.")
-                available(cfg)
+                pid=other_server()
+                if pid:
+                    raise ValueError(f"Another llama-server process exists (PID {pid}). "
+                                     "Load blocked to avoid duplicate models. API readiness unknown.")
                 with socket.socket() as test:
                     test.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
-                    test.bind(('127.0.0.1',cfg['port']))
-                    test.listen(1)
+                    try:
+                        test.bind(('127.0.0.1',cfg['port']))
+                        test.listen(1)
+                    except OSError as exc:
+                        if exc.errno!=errno.EADDRINUSE:
+                            raise
+                        raise ValueError(f"Loopback port {cfg['port']} is in use. "
+                                         "Choose another port or verify the endpoint with Connect.") from exc
+                available(cfg)
                 # Do not let the AppImage's bundled libraries override the Vulkan build.
                 env={k:v for k,v in os.environ.items() if not k.startswith(('LD_','LLAMA_ARG_','PYTHON','QT_','QML'))}
                 if self.stop.is_set():

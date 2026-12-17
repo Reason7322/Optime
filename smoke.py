@@ -93,6 +93,36 @@ def run(app,win,bridge,root):
         wait(90)
         assert win.grabWindow().save(str(root/(name+'.png')))
 
+    def exercise_loader(port):
+        # Keep the actual process scan, bind, readiness checks and ownership logic.
+        # Substitute only the executable and arguments for this isolated profile.
+        import sys
+        from pathlib import Path
+        from unittest.mock import patch
+        import models
+
+        def settle():
+            deadline=time.monotonic()+8
+            while bridge.runtime.working and time.monotonic()<deadline:
+                wait(25)
+            assert not bridge.runtime.working, bridge.runtime.status
+
+        args=[sys.executable,'-I','-B','-c',
+              "import sys; sys.path.insert(0,sys.argv[1]); "
+              "from smoke import Mock,ThreadingHTTPServer; "
+              "ThreadingHTTPServer(('127.0.0.1',int(sys.argv[2])),Mock).serve_forever()",
+              str(Path(__file__).resolve().parent),str(port)]
+        with patch.object(models,'SERVER',Path(sys.executable)), patch.object(models,'command',return_value=args):
+            click("loadModel")
+            settle()
+            assert bridge.runtime.manager.owned(), bridge.runtime.status
+            assert bridge.runtime.status=='Loaded · Mock chat', bridge.runtime.status
+            shot("loaded")
+            click("unloadModel")
+            settle()
+            assert not bridge.runtime.manager.owned() and bridge.runtime.status=='Stopped'
+            print("PASS · Load → healthy owned HTTP fixture → Unload, real /proc scan",flush=True)
+
     def check():
         try:
             print("platform",app.platformName(),"DPR",win.devicePixelRatio(),flush=True)
@@ -108,10 +138,16 @@ def run(app,win,bridge,root):
             assert bridge.runtime.action('add',{'path':str(fake.resolve())})
             click("models")
             click("parameters")
+            import socket
+            with socket.socket() as test:
+                test.bind(('127.0.0.1',0))
+                port=test.getsockname()[1]
+            item("modelPort").setProperty("text",str(port))
             item("modelCapacity").setProperty("text","16384")
             click("saveProfile")
             shot("profileEdit")
             assert any(r['context']==16384 for r in bridge.runtime.profiles() if r['path']==str(fake))
+            exercise_loader(port)
             click("connect")
             wait(250)
             assert bridge.runtime.external and not bridge.runtime.manager.owned()
