@@ -1,0 +1,35 @@
+import QtQuick
+import QtQuick.Controls.Basic
+Button {
+    id: b
+    property string hint: ""
+    property bool selected: false
+    property bool primary: false
+    property color ink: primary ? win.t.onAccent : win.t.text
+    property int typeSize: win.t.size
+    property bool alignLeft: false
+    property int rounding: win.t.radius
+    implicitHeight: Math.max(36,typeSize+win.t.padding*1.6)
+    implicitWidth: Math.max(implicitHeight,Math.ceil(contentItem.implicitWidth)+2*padding+4)
+    padding: win.t.padding*0.75
+    hoverEnabled: true
+    Accessible.name: hint || text
+    contentItem: Caption {
+        text: b.text
+        font.pixelSize: b.typeSize
+        horizontalAlignment: b.alignLeft ? Text.AlignLeft : Text.AlignHCenter
+        color: !b.enabled ? win.t.disabled : b.ink
+    }
+    background: Rectangle {
+        radius: b.rounding
+        color: b.down ? win.t.active : b.primary && b.enabled ? win.t.accent :
+               b.hovered ? win.t.hover : b.selected ? win.t.selected : "transparent"
+        border.width: b.visualFocus ? 2 : 0
+        border.color: win.t.accent
+        Behavior on color { ColorAnimation { duration: 85 } }
+    }
+    ToolTip.visible: hovered && !!hint
+    ToolTip.delay: 550
+    ToolTip.text: hint
+    HoverHandler { cursorShape: Qt.PointingHandCursor }
+}

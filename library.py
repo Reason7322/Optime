@@ -1,4 +1,5 @@
 """Private, single-writer library. A turn starts and ends in separate commits."""
+from contextlib import contextmanager
 import fcntl
 import json
 import os
@@ -32,7 +33,24 @@ def new_file(path):
     return os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), 'wb')
 
 
-class Library:
+class ArchiveWriter:
+    def __init__(self,db):
+        self.db = db
+        self.run = db.execute
+
+    def archive(self, source, metadata, messages, activity):
+        with self.db:
+            if self.run("select 1 from chats where source=?", (source,)).fetchone():
+                return False
+            title = next((m[1] for m in messages if m[0] == 'user'), messages[0][1])
+            cid = self.run("insert into chats(source,metadata,title,activity) values(?,?,?,?)",
+                           (source, json.dumps(metadata), ' '.join(title.split())[:72], activity)).lastrowid
+            self.db.executemany("""insert into messages(chat,role,body,stamp,status,reasoning)
+                values(?,?,?,?,'imported','')""", [(cid, *m) for m in messages])
+            return True
+
+
+class Library(ArchiveWriter):
     def __init__(self, directory):
         root = Path(directory)
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -40,9 +58,8 @@ class Library:
         self.lock = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         try:
             fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            self.db = sqlite3.connect(self.path, timeout=2)
+            super().__init__(sqlite3.connect(self.path, timeout=2))
             self.db.row_factory = sqlite3.Row
-            self.run = self.db.execute
             self.run("pragma trusted_schema=off")
             self.run("pragma foreign_keys=on")
             if not self.one("select count(*) from sqlite_master")[0]:
@@ -77,7 +94,10 @@ class Library:
         return [dict(r) for r in self.run(sql, args)]
 
     def settings(self):
-        return DEFAULTS | {k: json.loads(v) for k, v in self.run("select * from settings")}
+        values = {k: json.loads(v) for k, v in self.run("select * from settings")}
+        if any(k not in DEFAULTS or not isinstance(v, str) for k, v in values.items()):
+            raise ValueError("Invalid preferences")
+        return DEFAULTS | values
 
     def save(self, **values):
         with self.db:
@@ -118,6 +138,12 @@ class Library:
                 order by activity desc,id desc""", query, query, query)
         return self.rows(fields + "where project is ? order by activity desc,id desc limit ?", pid or None, limit)
 
+    def overview(self, pid, limit):
+        return self.rows("""select id,title,project,source,datetime(activity,'unixepoch','localtime') as date,
+            (select substr(body,1,160) from messages where chat=chats.id and body!=''
+             order by id desc limit 1) as snippet from chats
+            where project=? order by activity desc,id desc limit ?""", pid, limit)
+
     def history(self, cid, limit=-1):
         return self.rows("select * from messages where chat=? order by id desc limit ?", cid, limit)[::-1]
 
@@ -133,7 +159,7 @@ class Library:
                 if chat['source']:
                     raise ValueError("Imported chats are read-only")
                 pid = chat['project']
-            now = int(time.time())
+            now = time.time()
             if not cid or branch:
                 title = ' '.join(body.split())[:72] if not branch else chat['title'] + ' · branch'
                 target = self.run("insert into chats(project,title,activity) values(?,?,?)",
@@ -155,7 +181,13 @@ class Library:
                 raise ValueError("Enter a message")
             prompt = self.prompt(pid)
             messages = [dict(role="system", content=prompt)] if prompt else []
-            messages += self.rows("select role,body as content from messages where chat=? and status='complete' order by id", cid)
+            # Exclude both halves of a stopped/failed turn. Some chat templates
+            # reject consecutive user messages. The latest unmatched user is the request.
+            messages += self.rows("""select role,body as content from (
+                select role,body,status,id,lead(status) over (order by id) as next_status
+                from messages where chat=?
+                ) where status='complete' and (role='assistant' or next_status is null or next_status='complete')
+                order by id""", cid)
             payload = dict(model=cfg['model'], stream=True, messages=messages)
             for k, cast in [('temperature', float), ('max_tokens', int)]:
                 if cfg[k] != '':
@@ -171,16 +203,16 @@ class Library:
                          where id=? and status='streaming'""", (body, reasoning, status, error, mid)).rowcount != 1:
                 raise ValueError("Generation no longer active")
 
-    def archive(self, source, metadata, messages, activity):
-        with self.db:
-            if self.run("select 1 from chats where source=?", (source,)).fetchone():
-                return False
-            title = next((m[1] for m in messages if m[0] == 'user'), messages[0][1])
-            cid = self.run("insert into chats(source,metadata,title,activity) values(?,?,?,?)",
-                           (source, json.dumps(metadata), ' '.join(title.split())[:72], activity)).lastrowid
-            self.db.executemany("""insert into messages(chat,role,body,stamp,status,reasoning)
-                values(?,?,?,?,'imported','')""", [(cid, *m) for m in messages])
-            return True
+    @contextmanager
+    def import_writer(self):
+        # The main library retains the exclusive profile lock.
+        db = sqlite3.connect(self.path, timeout=5)
+        try:
+            db.execute("pragma foreign_keys=on")
+            db.execute("pragma synchronous=FULL")
+            yield ArchiveWriter(db)
+        finally:
+            db.close()
 
     def export(self, cid, path):
         data = dict(self.one("select * from chats where id=?", cid), messages=self.history(cid))

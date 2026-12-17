@@ -1,0 +1,93 @@
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+os.environ['QT_QPA_PLATFORM']='offscreen'
+from PySide6.QtGui import QGuiApplication
+from library import Library
+from bridge import Bridge
+import appearance
+
+
+class Integration(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app=QGuiApplication.instance() or QGuiApplication([])
+
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root=Path(tmp.name)
+        self.lib=Library(self.root)
+        self.addCleanup(lambda:self.lib.close())
+        self.api=Bridge(self.lib,self.root/'themes')
+
+    def test_sidebar(self):
+        l=self.lib
+        a=self.api
+        p=l.project(0,'Test','')
+        for n in range(24):
+            c,m,_=l.start(0,p,str(n))
+            l.finish(m,'buried' if n==0 else 'ok','','complete')
+        a.act('open',dict(id=c))
+        count=lambda:sum(r['kind']=='chat' for r in a.state()['nav'])
+        self.assertEqual(count(),10)
+        for action,want in [('more',20),('more',24),('less',10),('expand',0)]:
+            self.assertTrue(a.act(action,dict(id=p,value=False)))
+            self.assertEqual(count(),want)
+            self.assertEqual(a.cid,c)
+        a.act('search',dict(value='buried'))
+        self.assertEqual(count(),1)
+        self.assertEqual(a.state()['nav'][0]['title'],'0')
+        self.assertEqual(a.cid,c)
+
+    def test_long_restart(self):
+        l=self.lib
+        p=l.project(0,'Personal','Original')
+        c=0
+        for n in range(100):
+            c,m,_=l.start(c,p,str(n))
+            l.finish(m,'ok','','complete')
+        l.change('expand',p,False)
+        l.save(theme='Light',model='chosen')
+        l.close()
+        self.lib=Library(self.root)
+        a=Bridge(self.lib,self.root/'themes')
+        a.act('open',dict(id=c))
+        self.assertEqual(len(a.history()),60)
+        a.act('older',{})
+        self.assertEqual(len(a.history()),120)
+        self.assertFalse(a.state()['project']['expanded'])
+        self.assertEqual(a.state()['cfg']['theme'],'Light')
+        _,_,payload=self.lib.start(c,0,'again')
+        self.assertEqual(payload['model'],'chosen')
+        self.assertEqual(payload['messages'][0]['content'],'Original')
+        self.assertEqual(len(payload['messages']),202)
+
+    def test_partial_save_error(self):
+        a=self.api
+        a.cid,a.mid,_=self.lib.start(0,0,'hello')
+        self.lib.run('pragma query_only=on')
+        a.receive('unsaved','thinking','DONE')
+        self.assertTrue(a.pending)
+        self.assertEqual(a.body,'unsaved')
+        self.lib.run('pragma query_only=off')
+        self.assertTrue(a.act('retry',{}))
+        self.assertFalse(a.pending)
+        self.assertEqual(a.history()[-1]['body'],'unsaved')
+
+    def test_theme_and_passive_markdown(self):
+        a=self.api
+        (a.theme_dir/'bad.json').write_text('{"size":2000}')
+        a.act('theme',dict(value='bad'))
+        self.assertEqual(a.state()['cfg']['theme'],'Dark')
+        self.assertIn('bad.json',a.state()['themeErrors'])
+        blocks=appearance.blocks('![remote](https://example.invalid/x) [link](file:///a)\n\n'
+            '<img src="file:///x">\n```py\nprint(32)\n```',appearance.DARK)
+        self.assertNotIn('<img',blocks[0]['markup'])
+        self.assertNotIn('href=',blocks[0]['markup'])
+        self.assertEqual(blocks[1]['raw'],'print(32)\n')
+        self.assertIn(appearance.DARK['keyword'],blocks[1]['markup'])
+        self.assertTrue(a.act('copy',dict(value=blocks[1]['raw'])))
+        self.assertEqual(self.app.clipboard().text(),'print(32)\n')

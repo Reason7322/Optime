@@ -31,7 +31,7 @@ rsync -rltp --exclude=__pycache__ "$src/PySide6/support" "$site/PySide6/"
 cp "$src"/shiboken6/{*.so,*.py} "$site/shiboken6/"
 cp -r /usr/share/licenses/{python3-{pyside6,shiboken6},qt6-qt{base,declarative,svg,wayland}} "$usr/share/licenses/"
 qt=/usr/lib64/qt6
-for module in QML QtCore QtQml QtQml/{Models,WorkerScript} QtQuick \
+for module in Qt/labs/folderlistmodel QtQuick/Dialogs/quickimpl/qml QML QtCore QtQml QtQml/{Models,WorkerScript} QtQuick \
     QtQuick/{Window,Layouts,Templates,Dialogs,Dialogs/quickimpl,Shapes,Effects,Controls,Controls/impl,Controls/Basic,Controls/Basic/impl}; do
     mkdir -p "$usr/qml/$module"
     rsync -rltp --exclude='*/' --exclude='*.qmltypes' "$qt/qml/$module/" "$usr/qml/$module/"
@@ -54,7 +54,7 @@ while read -r dep; do
     esac
     cp -L "$dep" "$lib/"
 done <"$work/libs"
-cp *.py "$usr/app/"
+cp main.py appearance.py library.py bridge.py client.py archive.py smoke.py "$usr/app/"
 rsync -rltp --exclude=__pycache__ qml "$usr/app/"
 mkdir -p dist
 out=$work/LlmUi-x86_64.AppImage

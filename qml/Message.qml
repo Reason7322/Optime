@@ -1,0 +1,132 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+Column {
+    id: message
+    required property var modelData
+    property var m: modelData
+    property bool user: m.role==="user"
+    property bool live: m.status==="streaming"
+    property string body: live ? win.answer : m.body
+    property string thought: live ? win.thought : m.reasoning
+    spacing: win.t.gap
+    Btn {
+        id: thinking
+        visible: !!message.thought
+        text: (checked ? "▾  " : "▸  ")+(message.live && !message.body ? "Thinking…" : "Reasoning")
+        checkable: true
+        ink: win.t.muted
+        typeSize: win.t.size-1
+    }
+    TextEdit {
+        visible: thinking.checked
+        width: parent.width
+        text: message.thought
+        textFormat: TextEdit.PlainText
+        readOnly: true
+        selectByMouse: true
+        wrapMode: TextEdit.Wrap
+        color: win.t.muted
+        font.family: win.t.font
+        font.pixelSize: win.t.size-1
+    }
+    Rectangle {
+        visible: message.user || message.live
+        anchors.right: parent.right
+        width: message.user ? Math.min(parent.width*0.84,plain.implicitWidth+win.t.padding*2.6) : parent.width
+        height: plain.contentHeight+win.t.padding*1.7
+        radius: win.t.radius*1.8
+        color: message.user ? win.t.bubble : "transparent"
+        TextEdit {
+            id: plain
+            anchors.centerIn: parent
+            width: parent.width-(message.user ? win.t.padding*2.6 : 0)
+            text: parent.visible ? message.body || "●" : ""
+            textFormat: TextEdit.PlainText
+            selectByMouse: true
+            readOnly: true
+            wrapMode: TextEdit.Wrap
+            color: win.t.text
+            font.family: win.t.font
+            font.pixelSize: win.t.size
+        }
+    }
+    Repeater {
+        model: message.user || message.live ? [] : api.render(message.body,win.t)
+        delegate: Rectangle {
+            id: block
+            required property var modelData
+            property bool code: !!modelData.language
+            width: message.width
+            height: formatted.contentHeight+(code ? header.height+win.t.padding*2 : 2)
+            radius: win.t.radius
+            color: code ? win.t.code : "transparent"
+            clip: true
+            RowLayout {
+                id: header
+                width: parent.width
+                visible: block.code
+                Caption {
+                    text: block.modelData.language
+                    Layout.leftMargin: win.t.padding
+                    Layout.fillWidth: true
+                    color: win.t.muted
+                    font.pixelSize: win.t.size-2
+                }
+                Btn { text: "⧉  Copy code"; typeSize: win.t.size-2; onClicked: api.act("copy",{value:block.modelData.raw}) }
+            }
+            Flickable {
+                x: block.code ? win.t.padding : 0
+                y: block.code ? header.height+win.t.gap : 0
+                width: parent.width-2*x
+                height: formatted.contentHeight+1
+                contentWidth: Math.max(width,formatted.contentWidth)
+                contentHeight: height
+                interactive: contentWidth>width+1
+                flickableDirection: Flickable.HorizontalFlick
+                clip: true
+                ScrollBar.horizontal: ScrollBar {}
+                TextEdit {
+                    id: formatted
+                    width: parent.width
+                    text: block.modelData.markup
+                    textFormat: TextEdit.RichText
+                    readOnly: true
+                    selectByMouse: true
+                    wrapMode: block.code ? TextEdit.NoWrap : TextEdit.Wrap
+                    color: win.t.text
+                    font.family: block.code ? win.t.mono : win.t.font
+                    font.pixelSize: win.t.size-(block.code ? 1 : 0)
+                }
+            }
+        }
+    }
+    Caption {
+        visible: ["failed","stopped","interrupted"].includes(message.m.status)
+        width: parent.width
+        wrapMode: Text.Wrap
+        elide: Text.ElideNone
+        color: win.t.danger
+        text: "Incomplete · "+message.m.status+"  "+(message.m.error || "")
+    }
+    Row {
+        x: message.user ? parent.width-width : 0
+        visible: !message.live
+        Btn { text: "⧉"; typeSize: 18; hint: "Copy message"; ink: win.t.muted; onClicked: api.act("copy",{value:message.body}) }
+        Btn {
+            visible: !win.s.chat.source
+            objectName: (message.user ? "edit" : "regen")+message.m.id
+            text: message.user ? "✎" : "↻"
+            hint: message.user ? "Edit in a new branch" : "Regenerate in a new branch"
+            typeSize: 19; ink: win.t.muted
+            enabled: !win.s.busy
+            onClicked: message.user ? win.editMessage(message.m) : win.send("",message.m.id)
+        }
+        Btn {
+            visible: !!message.m.request
+            text: "ⓘ"; typeSize: 17; hint: "Instructions used"; ink: win.t.muted
+            onClicked: win.inspect(message.m.request)
+        }
+        Caption { height: parent.height; text: message.m.stamp.slice(0,16).replace("T"," "); font.pixelSize: win.t.size-3; color: win.t.muted }
+    }
+}
