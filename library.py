@@ -1,0 +1,226 @@
+"""Private, single-writer library. A turn starts and ends in separate commits."""
+import fcntl
+import json
+import os
+import sqlite3
+import time
+from pathlib import Path
+
+SCHEMA = """
+BEGIN;
+CREATE TABLE projects(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+    prompt TEXT NOT NULL, expanded INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE chats(id INTEGER PRIMARY KEY AUTOINCREMENT, project INTEGER REFERENCES projects ON DELETE SET NULL,
+    title TEXT NOT NULL, activity INTEGER NOT NULL, source TEXT UNIQUE, metadata TEXT);
+CREATE INDEX recent ON chats(project,activity DESC);
+CREATE TABLE messages(id INTEGER PRIMARY KEY AUTOINCREMENT, chat INTEGER NOT NULL REFERENCES chats,
+    role TEXT NOT NULL, body TEXT NOT NULL, reasoning TEXT NOT NULL, status TEXT NOT NULL,
+    stamp TEXT NOT NULL, request TEXT, error TEXT DEFAULT '');
+CREATE INDEX timeline ON messages(chat,id);
+CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+PRAGMA application_id=1280068949;
+PRAGMA user_version=1;
+COMMIT;
+"""
+DEFAULTS = dict(endpoint="http://127.0.0.1:8080/v1", model="local", prompt="",
+                temperature="", max_tokens="", theme="Dark")
+
+
+def new_file(path):
+    if not Path(path).is_absolute():
+        raise ValueError("Choose an absolute path for a new file")
+    return os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), 'wb')
+
+
+class Library:
+    def __init__(self, directory):
+        root = Path(directory)
+        root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.path = root / 'library.sqlite3'
+        self.lock = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.db = sqlite3.connect(self.path, timeout=2)
+            self.db.row_factory = sqlite3.Row
+            self.run = self.db.execute
+            self.run("pragma trusted_schema=off")
+            self.run("pragma foreign_keys=on")
+            if not self.one("select count(*) from sqlite_master")[0]:
+                self.db.executescript(SCHEMA)
+            self.validate(self.db)
+            self.run("pragma journal_mode=WAL")
+            self.run("pragma synchronous=FULL")
+            with self.db:
+                self.run("update messages set status='interrupted' where status='streaming'")
+        except Exception:
+            self.close()
+            raise
+
+    def close(self):
+        if hasattr(self, 'db'):
+            self.db.close()
+        os.close(self.lock)
+
+    @staticmethod
+    def validate(db):
+        if (db.execute("pragma application_id").fetchone()[0] != 1280068949 or
+                db.execute("pragma user_version").fetchone()[0] != 1):
+            raise ValueError("Expected a LlmUi v1 database")
+
+    def one(self, sql, *args):
+        row = self.run(sql, args).fetchone()
+        if row is None:
+            raise ValueError("Item no longer exists")
+        return row
+
+    def rows(self, sql, *args):
+        return [dict(r) for r in self.run(sql, args)]
+
+    def settings(self):
+        return DEFAULTS | {k: json.loads(v) for k, v in self.run("select * from settings")}
+
+    def save(self, **values):
+        with self.db:
+            self.db.executemany("insert or replace into settings values(?,?)",
+                                [(k, json.dumps(v)) for k, v in values.items() if k in DEFAULTS])
+
+    def projects(self):
+        return self.rows("select * from projects order by id desc")
+
+    def project(self, pid, name, prompt):
+        if not name.strip():
+            raise ValueError("Enter a project name")
+        with self.db:
+            if pid:
+                self.run("update projects set name=?,prompt=? where id=?", (name.strip(), prompt, pid))
+                return pid
+            return self.run("insert into projects(name,prompt) values(?,?)", (name.strip(), prompt)).lastrowid
+
+    def change(self, action, item, value=None):
+        with self.db:
+            if action == "delete":
+                self.run("delete from projects where id=?", (item,))
+            elif action == "expand":
+                self.run("update projects set expanded=? where id=?", (int(value), item))
+            elif action == "move":
+                self.run("update chats set project=? where id=?", (value or None, item))
+            elif action == "rename" and value.strip():
+                self.run("update chats set title=? where id=?", (value.strip(), item))
+            else:
+                raise ValueError("Enter a title")
+
+    def chats(self, pid=0, limit=10, query=""):
+        fields = "select id,title,project,source,datetime(activity,'unixepoch','localtime') as date from chats "
+        if query:
+            return self.rows(fields + """where instr(lower(title),lower(?)) or exists(
+                select 1 from messages where chat=chats.id and
+                (instr(lower(body),lower(?)) or instr(lower(reasoning),lower(?))))
+                order by activity desc,id desc""", query, query, query)
+        return self.rows(fields + "where project is ? order by activity desc,id desc limit ?", pid or None, limit)
+
+    def history(self, cid, limit=-1):
+        return self.rows("select * from messages where chat=? order by id desc limit ?", cid, limit)[::-1]
+
+    def prompt(self, pid):
+        return self.one("select prompt from projects where id=?", pid)[0] if pid else self.settings()['prompt']
+
+    def start(self, cid, pid, body, branch=0):
+        """Edits and retries fork the prefix. Original and subsequent messages stay intact."""
+        cfg = self.settings()
+        with self.db:
+            if cid:
+                chat = self.one("select * from chats where id=?", cid)
+                if chat['source']:
+                    raise ValueError("Imported chats are read-only")
+                pid = chat['project']
+            now = int(time.time())
+            if not cid or branch:
+                title = ' '.join(body.split())[:72] if not branch else chat['title'] + ' · branch'
+                target = self.run("insert into chats(project,title,activity) values(?,?,?)",
+                                  (pid or None, title, now)).lastrowid
+                if branch:
+                    role = self.one("select role from messages where chat=? and id=?", cid, branch)[0]
+                    if (role == 'user') != bool(body.strip()):
+                        raise ValueError("Edit a user message or retry an answer")
+                    self.run("""insert into messages(chat,role,body,reasoning,status,stamp,request,error)
+                        select ?,role,body,reasoning,status,stamp,request,error from messages
+                        where chat=? and id<? order by id""", (target, cid, branch))
+                cid = target
+            else:
+                self.run("update chats set activity=? where id=?", (now, cid))
+            if body.strip():
+                self.run("""insert into messages(chat,role,body,reasoning,status,stamp)
+                    values(?,'user',?,'','complete',datetime('now'))""", (cid, body))
+            elif not branch:
+                raise ValueError("Enter a message")
+            prompt = self.prompt(pid)
+            messages = [dict(role="system", content=prompt)] if prompt else []
+            messages += self.rows("select role,body as content from messages where chat=? and status='complete' order by id", cid)
+            payload = dict(model=cfg['model'], stream=True, messages=messages)
+            for k, cast in [('temperature', float), ('max_tokens', int)]:
+                if cfg[k] != '':
+                    payload[k] = cast(cfg[k])
+            snapshot = json.dumps(dict(cfg, prompt=prompt, project=pid), ensure_ascii=False)
+            mid = self.run("""insert into messages(chat,role,body,reasoning,status,stamp,request)
+                values(?,'assistant','','','streaming',datetime('now'),?)""", (cid, snapshot)).lastrowid
+        return cid, mid, payload
+
+    def finish(self, mid, body, reasoning, status, error=""):
+        with self.db:
+            if self.run("""update messages set body=?,reasoning=?,status=?,error=?
+                         where id=? and status='streaming'""", (body, reasoning, status, error, mid)).rowcount != 1:
+                raise ValueError("Generation no longer active")
+
+    def archive(self, source, metadata, messages, activity):
+        with self.db:
+            if self.run("select 1 from chats where source=?", (source,)).fetchone():
+                return False
+            title = next((m[1] for m in messages if m[0] == 'user'), messages[0][1])
+            cid = self.run("insert into chats(source,metadata,title,activity) values(?,?,?,?)",
+                           (source, json.dumps(metadata), ' '.join(title.split())[:72], activity)).lastrowid
+            self.db.executemany("""insert into messages(chat,role,body,stamp,status,reasoning)
+                values(?,?,?,?,'imported','')""", [(cid, *m) for m in messages])
+            return True
+
+    def export(self, cid, path):
+        data = dict(self.one("select * from chats where id=?", cid), messages=self.history(cid))
+        with new_file(path) as file:
+            file.write(json.dumps(data, ensure_ascii=False, indent=2).encode())
+            file.flush()
+            os.fsync(file.fileno())
+
+    def backup(self, path):
+        with new_file(path):
+            pass
+        dest = sqlite3.connect(path)
+        try:
+            self.db.backup(dest)
+            dest.execute("pragma journal_mode=delete")
+            if dest.execute("pragma integrity_check").fetchone()[0] != 'ok':
+                raise ValueError("Backup integrity check failed")
+        finally:
+            dest.close()
+
+    def restore(self, path):
+        if self.one("select (select count(*) from chats)+(select count(*) from projects)")[0]:
+            raise ValueError("Restore requires an empty library. Start with --library /new/directory")
+        src = sqlite3.connect(Path(path).resolve(strict=True).as_uri() + '?mode=ro&immutable=1', uri=True)
+        try:
+            src.execute("pragma trusted_schema=off")
+            self.validate(src)
+            if (src.execute("pragma integrity_check").fetchone()[0] != 'ok' or
+                    src.execute("pragma foreign_key_check").fetchone()):
+                raise ValueError("Damaged backup")
+            with self.db:
+                self.run("delete from settings")
+                for table in ('projects', 'chats', 'messages', 'settings'):
+                    if src.execute("select sql from sqlite_master where name=?", (table,)).fetchone() != (
+                            self.one("select sql from sqlite_master where name=?", table)[0],):
+                        raise ValueError("Unexpected backup schema")
+                    rows = src.execute(f"select * from {table}")
+                    marks = ','.join('?' for _ in rows.description)
+                    self.db.executemany(f"insert into {table} values({marks})", rows)
+                self.run("update messages set status='interrupted' where status='streaming'")
+                self.settings()
+        finally:
+            src.close()

@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+umask 077
+root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+unset QML2_IMPORT_PATH QT_QPA_PLATFORMTHEME QT_STYLE_OVERRIDE QT_QUICK_CONTROLS_CONF QT_QUICK_CONTROLS_FALLBACK_STYLE QT_QPA_PLATFORM_PLUGIN_PATH
+export LD_LIBRARY_PATH="$root/usr/lib64"
+export QT_PLUGIN_PATH="$root/usr/plugins"
+export QML_IMPORT_PATH="$root/usr/qml"
+export QT_QUICK_CONTROLS_STYLE=Basic
+exec "$root/usr/bin/python3.15" -EsB "$root/usr/app/main.py" "$@"

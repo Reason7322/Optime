@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=LlmUi
+Comment=Chat with local language models
+Exec=LlmUi
+Icon=LlmUi
+Terminal=false
+Categories=Network;Chat;
+StartupWMClass=LlmUi

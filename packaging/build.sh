@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Fedora 45 x86_64. Reuse the pinned Type 2 runtime without network access.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+unset LD_LIBRARY_PATH PYTHONHOME PYTHONPATH
+tool=${APPIMAGETOOL:-"$HOME/bin/appimagetool-x86_64.AppImage"}
+echo "a6d71e2b6cd66f8e8d16c37ad164658985e0cf5fcaa950c90a482890cb9d13e0  $tool" | sha256sum -c -
+tool=$(realpath "$tool")
+mkdir -p build/pkg
+if [[ ! -x build/squashfs-root/usr/bin/mksquashfs ]]; then
+    (cd build && "$tool" --appimage-extract >/dev/null)
+fi
+bin=build/squashfs-root/usr/bin
+work=$(mktemp -d build/pkg/bundle.XXXXXX)
+dir=$work/AppDir
+usr=$dir/usr
+lib=$usr/lib64
+site=$lib/python3.15/site-packages
+mkdir -p "$usr"/{app,bin,plugins,qml,share/licenses} "$site"/{PySide6,shiboken6}
+cp packaging/{AppRun,LlmUi.desktop,LlmUi.svg} "$dir/"
+ln -s LlmUi.svg "$dir/.DirIcon"
+"$bin/desktop-file-validate" "$dir/LlmUi.desktop"
+cp -L /usr/bin/python3.15 "$usr/bin/"
+printf '[Paths]\nPrefix=..\nLibraries=lib64\nPlugins=plugins\nQmlImports=qml\n' >"$usr/bin/qt.conf"
+rsync -rltp --exclude=__pycache__ --exclude=site-packages --exclude=config-* \
+    --exclude=_tkinter* --exclude=tkinter --exclude=ensurepip \
+    /usr/lib64/python3.15/ "$lib/python3.15/"
+src=/usr/lib/python3.15/site-packages
+cp "$src"/PySide6/{*.py,Qt{Core,Gui,Qml,Quick,QuickControls2,Network,Test,Widgets,OpenGL,DBus,Svg}.*.so} "$site/PySide6/"
+rsync -rltp --exclude=__pycache__ "$src/PySide6/support" "$site/PySide6/"
+cp "$src"/shiboken6/{*.so,*.py} "$site/shiboken6/"
+cp -r /usr/share/licenses/{python3-{pyside6,shiboken6},qt6-qt{base,declarative,svg,wayland}} "$usr/share/licenses/"
+qt=/usr/lib64/qt6
+for module in QML QtCore QtQml QtQml/{Models,WorkerScript} QtQuick \
+    QtQuick/{Window,Layouts,Templates,Dialogs,Dialogs/quickimpl,Shapes,Effects,Controls,Controls/impl,Controls/Basic,Controls/Basic/impl}; do
+    mkdir -p "$usr/qml/$module"
+    rsync -rltp --exclude='*/' --exclude='*.qmltypes' "$qt/qml/$module/" "$usr/qml/$module/"
+done
+for plugin in platforms/libq{wayland,xcb,offscreen} imageformats/libq{jpeg,svg} \
+    platforminputcontexts/lib{compose,ibus}platforminputcontextplugin \
+    wayland-graphics-integration-client/libqt-plugin-wayland-egl \
+    wayland-shell-integration/libxdg-shell wayland-decoration-client/libbradient \
+    xcbglintegrations/libqxcb-{egl,glx}-integration; do
+    install -D "$qt/plugins/$plugin.so" "$usr/plugins/$plugin.so"
+done
+
+# Resolve the complete ELF closure. Use host libc, graphics drivers and GL dispatch.
+find "$usr" -type f \( -name '*.so' -o -name python3.15 \) \
+    -print0 | xargs -0 -n1 /lib64/ld-linux-x86-64.so.2 --list >"$work/links"
+awk '$2 == "=>" && $3 ~ /^\// {print $3}' "$work/links" | sort -u >"$work/libs"
+while read -r dep; do
+    case "${dep##*/}" in
+        libc.so.*|libm.so.*|libdl.so.*|librt.so.*|libpthread.so.*|libresolv.so.*|libutil.so.*|libGL*|libEGL*|libOpenGL*|libdrm*|libvulkan*) continue ;;
+    esac
+    cp -L "$dep" "$lib/"
+done <"$work/libs"
+cp *.py "$usr/app/"
+rsync -rltp --exclude=__pycache__ qml "$usr/app/"
+mkdir -p dist
+out=$work/LlmUi-x86_64.AppImage
+head -c 944632 "$tool" >"$work/runtime"
+nice -n 10 "$bin/mksquashfs" "$dir" "$out" -noappend -all-root -no-progress \
+    -offset 944632 -processors 2 -comp zstd -Xcompression-level 3
+dd if="$work/runtime" of="$out" conv=notrunc status=none
+chmod 755 "$out"
+sha256sum "$out"
+mv "$out" dist/
