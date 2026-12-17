@@ -116,6 +116,31 @@ class ContextFileTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ctx.prepare(0, "hello", "", store=FakeStore(), enabled=True)
 
+    def test_global_memory_reads_and_safeguards(self):
+        # Regression: an ordinary global chat must read legacy memory files
+        # through the real tool path (prepare → access → execute), while every
+        # existing safeguard stays in force. Fixture home only.
+        notes = self.qwen / "memory"
+        (notes / "counterstrike2.md").write_text("# CS2\nFixture roster discussion.\n")
+        ctx = ContextFiles(self.profile, home=self.home)
+        access = ctx.prepare(0, "resume the counterstrike roster chat", "", store=FakeStore(), enabled=True)["access"]
+        result = access.execute("read_file", dict(path=str(notes / "counterstrike2.md"), offset=0))
+        self.assertIn("Fixture roster discussion.", result["text"])
+        # Legacy memory maintenance writes stay allowed in global chats…
+        access.execute("write_file", dict(path=str(notes / "note.md"), text="Fixture"))
+        # …but read-only roots reject writes.
+        with self.assertRaises(ValueError):
+            access.execute("write_file", dict(path=str(self.qwen / "x.md"), text="No"))
+        # Project chats keep denying the memory subtree.
+        project = ctx.prepare(1, "resume the roster chat", "", store=FakeStore(), enabled=True)["access"]
+        with self.assertRaises(ValueError):
+            project.execute("read_file", dict(path=str(notes / "counterstrike2.md"), offset=0))
+        # Traversal and the profile area stay unreachable.
+        with self.assertRaises(ValueError):
+            access.execute("read_file", dict(path=str(self.qwen / ".." / "escape.md"), offset=0))
+        with self.assertRaises(ValueError):
+            access.execute("read_file", dict(path=str(self.profile / "library.sqlite3"), offset=0))
+
 
 if __name__ == "__main__":
     unittest.main()
