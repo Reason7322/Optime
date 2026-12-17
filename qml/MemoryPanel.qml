@@ -28,7 +28,11 @@ Sheet {
         }
         Caption {
             Layout.fillWidth: true; color: win.t.muted; font.pixelSize: win.t.size-2*win.zoom
-            text: win.runtimeState.memoryStatus+"  ·  "+win.runtimeState.waiting+" pending"+(win.runtimeState.failed ? " · "+win.runtimeState.failed+" rejected" : "")
+            wrapMode: Text.Wrap
+            text: win.runtimeState.memoryStatus+"  ·  "+win.runtimeState.waiting+" pending"
+                  +"  ·  "+(win.runtimeState.failed-win.runtimeState.legacy)+" rejected"
+                  +(win.runtimeState.legacy ? "  ·  "+win.runtimeState.legacy+" legacy rejected" : "")
+                  +(win.runtimeState.issue ? "\n"+win.runtimeState.issue : "")
         }
         RowLayout {
             Btn { text: "Global"; selected: page.scope===0; onClicked: {page.scope=0; page.clear();page.refresh()} }

@@ -42,7 +42,7 @@ class Features(unittest.TestCase):
         self.apply('compiler','gcc')
         self.l.close()
         self.l=library.Library(self.root)
-        _,payload=self.turn('Which compiler?',p)
+        _,payload=self.turn('I am unsure whether my compiler is gcc or clang',p)
         self.assertIn('gcc',payload['messages'][0]['content'])
         self.assertIn('Use tests',payload['messages'][0]['content'])
         self.apply('compiler','gcc or clang','uncertain')

@@ -40,7 +40,8 @@ class Integration(unittest.TestCase):
             self.assertEqual(a.cid,c)
         a.act('search',dict(value='buried'))
         self.assertEqual(count(),1)
-        self.assertEqual(a.state()['nav'][0]['title'],'0')
+        self.assertEqual(a.state()['nav'][0]['id'],1)
+        self.assertEqual(a.state()['nav'][0]['title'],'New chat')
         self.assertEqual(a.cid,c)
 
     def test_long_restart(self):

@@ -85,6 +85,7 @@ class Library(ArchiveWriter):
                 with self.db:
                     documents.migrate(self.db)
                     self.run("pragma user_version=3")
+            self.db.executescript(memory.BACKGROUND_SCHEMA)
             self.memory=memory.Memory(self)
             self.run("pragma journal_mode=WAL")
             self.run("pragma synchronous=FULL")
@@ -163,9 +164,37 @@ class Library(ArchiveWriter):
             elif action == "move":
                 self.run("update chats set project=? where id=?", (value or None, item))
             elif action == "rename" and value.strip():
+                self.run("delete from title_jobs where chat=?",(item,))
                 self.run("update chats set title=? where id=?", (value.strip(), item))
             else:
                 raise ValueError("Enter a title")
+
+    def title_job(self):
+        # Only explicitly queued new chats. No scan or renaming of legacy titles.
+        for row in self.run("""select t.*,m.body,coalesce(c.project,0) as scope
+                from title_jobs t join messages m on m.id=t.mid and m.chat=t.chat
+                join chats c on c.id=t.chat
+                where t.attempts<3 and c.source is null and m.role='user'
+                and exists(select 1 from messages a where a.chat=t.chat and a.id>m.id
+                           and a.role='assistant' and a.status='complete')
+                order by t.attempts,t.mid"""):
+            if memory.PRIVATE.search(self.prompt(row['scope'])):
+                continue
+            return dict(row,title=True,messages=[
+                dict(role='system',content=memory.TITLE_RULES),
+                dict(role='user',content=json.dumps(dict(user=row['body'][:1600]),ensure_ascii=False))])
+
+    def apply_title(self,job,response):
+        obj=memory.structured(response)
+        if not isinstance(obj,dict) or set(obj)!={'title'} or not isinstance(obj['title'],str):
+            raise ValueError("Expected a single title string")
+        title=obj['title'].strip()
+        if not 1<=len(title)<=72 or not title.isprintable() or memory.SECRET.search(title) or memory.PRIVATE.search(title):
+            raise ValueError("Invalid or sensitive chat title")
+        with self.db:
+            # Manual rename and deletion revoke the outstanding job, even in flight.
+            if self.run("delete from title_jobs where chat=? and mid=?",(job['chat'],job['mid'])).rowcount:
+                self.run("update chats set title=? where id=? and source is null",(title,job['chat']))
 
     def delete_chat(self,cid):
         with self.db:
@@ -301,8 +330,9 @@ class Library(ArchiveWriter):
                     raise ValueError("Imported chats are read-only")
                 pid=chat['project'] or 0
             now=time.time()
-            if not cid or branch:
-                title=(' '.join(body.split())[:72] or (files[0]['name'] if files else 'New chat')) if not branch else chat['title']+' · branch'
+            new_chat=not cid or bool(branch)
+            if new_chat:
+                title='New chat' if not branch else chat['title']+' · branch'
                 target=self.run("insert into chats(project,title,activity) values(?,?,?)",
                                 (pid or None,title,now)).lastrowid
                 if branch:
@@ -334,6 +364,10 @@ class Library(ArchiveWriter):
             elif not branch:
                 raise ValueError("Enter a message")
             query=self.one("select body from messages where chat=? and role='user' order by id desc limit 1",cid)[0]
+            if new_chat and query.strip() and not (memory.PRIVATE.search(self.prompt(pid)) or
+                    memory.PRIVATE.search(query) or memory.SECRET.search(query)):
+                self.run("""insert into title_jobs(chat,mid)
+                            select chat,id from messages where chat=? and role='user' order by id desc limit 1""", (cid,))
             messages,prompt,summary=self.effective(cid,pid,query,extra)
             if branch and not body:
                 job=self.run("select sid from analyses where mid=?",(branch,)).fetchone()
@@ -453,6 +487,9 @@ class Library(ArchiveWriter):
                             tables+=documents.TABLES
                 if src.execute("select 1 from sqlite_master where type='table' and name='project_descriptions'").fetchone():
                     tables+=('project_descriptions',)
+                for optional in ('memory_issues','title_jobs'):
+                    if src.execute("select 1 from sqlite_master where type='table' and name=?", (optional,)).fetchone():
+                        tables+=(optional,)
                 for table in tables:
                     if src.execute("select sql from sqlite_master where name=?", (table,)).fetchone() != (
                             self.one("select sql from sqlite_master where name=?", table)[0],):

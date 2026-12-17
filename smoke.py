@@ -50,10 +50,22 @@ class Mock(BaseHTTPRequestHandler):
         if not payload.get('stream'):
             self.server.maintenance.append(payload)
             body=json.loads(payload['messages'][1]['content'])['user']
-            ops=[]
-            if 'prefer metric' in body:
-                ops=[{'op':'set','topic':'unit preference','quote':'prefer metric','fact':'Use SI units','from':[]}]
-            return self.reply(dict(choices=[dict(finish_reason='stop',message=dict(content=json.dumps(dict(operations=ops))))]))
+            schema=payload['response_format']['json_schema']
+            assert schema['strict'] and not payload['chat_template_kwargs']['enable_thinking']
+            if schema['name']=='chat_title':
+                obj=dict(title="Inner Planets and Measurements")
+            else:
+                assert set(schema['schema']['properties']['operations']['items']['required'])=={'op','topic','fact','quote','from'}
+                ops=[]
+                if 'prefer metric' in body:
+                    # First malformed reply, then a recoverable missing empty "from".
+                    op=dict(op='set',topic='unit preference',fact='I prefer metric')
+                    if getattr(self.server,'retried',False):
+                        op['quote']='I prefer metric'
+                    self.server.retried=True
+                    ops.append(op)
+                obj=dict(operations=ops)
+            return self.reply(dict(choices=[dict(finish_reason='stop',message=dict(content=json.dumps(obj)))]))
         self.server.requests.append(payload)
         tool=any(m.get('role')=='tool' for m in payload['messages'])
         forced=getattr(self.server,'force_tools',0)>0
@@ -515,9 +527,18 @@ def run(app,win,bridge,root):
             shot("context")
             QTest.keyClick(win,Qt.Key_Escape)
             bridge.runtime.idle.start(10)
-            wait(250)
-            assert server.maintenance and 'AGENTS.md' not in str(server.maintenance)
-            assert bridge.lib.memory.relevant(bridge.pid,'units')
+            for _ in range(160):
+                wait(40)
+                if bridge.lib.memory.relevant(bridge.pid,'units') and bridge.state()['chat']['title']=='Inner Planets and Measurements':
+                    break
+            assert 'AGENTS.md' not in str(server.maintenance)
+            assert bridge.lib.memory.relevant(bridge.pid,'units')[0]['fact']=='I prefer metric'
+            assert bridge.state()['chat']['title']=='Inner Planets and Measurements'
+            assert not bridge.runtime.info()['failed'] and not bridge.runtime.info()['waiting']
+            assert any('missing quote' in req['messages'][0]['content'] for req in server.maintenance)
+            assert bridge.lib.memory.revision(bridge.pid)==1 and not bridge.lib.memory.rows(0)
+            print("PASS · schema request, missing quote rejected, corrected retry stored once, separate generated title",flush=True)
+            shot("generated-title")
             click("settings")
             click("memoryBtn")
             click("memory")
@@ -547,7 +568,8 @@ def run(app,win,bridge,root):
             wait(380)
             assert bridge.lib.history(bridge.cid)[-1]['status']=='stopped'
             assert len(server.requests[-1]['messages'])==4
-            assert 'Use SI units' in server.requests[-1]['messages'][0]['content']
+            assert '"unit preference": "I prefer metric"' in server.requests[-1]['messages'][0]['content']
+            print("PASS · subsequent mock chat received scoped preference from SQLite",flush=True)
             shot("stopped")
             original=bridge.cid
             assert bridge.act('open',dict(id=original))
@@ -588,7 +610,7 @@ def run(app,win,bridge,root):
             assert bridge.act('send',dict(value="What units?"))
             wait(350)
             assert not bridge.mid and len(server.requests)==n
-            assert 'Use SI units' in str(server.counted) and 'AGENTS.md' not in str(server.counted)
+            assert 'unit preference' in str(server.counted) and 'AGENTS.md' not in str(server.counted)
             assert 'Context limit' in bridge.lib.history(bridge.cid)[-1]['error']
             shot("overflow")
             assert bridge.act('open',dict(id=original))

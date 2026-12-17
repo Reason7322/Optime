@@ -198,12 +198,41 @@ def request_json(endpoint,path,body=None,stop=None):
         return result
 
 
-def complete(endpoint,model,messages,cancel):
-    payload=dict(model=model,messages=messages,temperature=0,max_tokens=1200,
-                 stream=False,response_format={'type':'json_object'},
+class InvalidCompletion(ValueError):
+    """A job-specific failure, distinct from a disconnected backend."""
+
+
+def complete(endpoint,model,messages,cancel,*,schema,name,max_tokens):
+    payload=dict(model=model,messages=messages,temperature=0,max_tokens=max_tokens,
+                 stream=False,response_format=dict(type='json_schema',
+                     json_schema=dict(name=name,strict=True,schema=schema)),
                  chat_template_kwargs={'enable_thinking':False})
-    result=request_json(endpoint,'/chat/completions',payload,cancel)
-    choice=result['choices'][0]
-    if choice.get('finish_reason')!='stop':
-        raise ValueError("Incomplete memory response")
-    return choice['message']['content']
+    try:
+        try:
+            result=request_json(endpoint,'/chat/completions',payload,cancel)
+        except ValueError as exc:
+            # Older local servers may explicitly reject schema decoding.
+            if (cancel.is_set() or not re.match(r'HTTP (400|422) ',str(exc)) or
+                    not re.search(r'schema|response.format|grammar',str(exc),re.I)):
+                raise
+            payload['response_format']={'type':'json_object'}
+            result=request_json(endpoint,'/chat/completions',payload,cancel)
+    except ValueError as exc:
+        code=re.match(r'HTTP (\d+)',str(exc))
+        if code and code[1] not in ('400','413','422'):
+            raise ConnectionError('Backend HTTP '+code[1]) from None
+        raise InvalidCompletion('Backend rejected request (HTTP '+code[1]+')' if code else
+                                'Malformed completion response') from None
+    try:
+        choice=result['choices'][0]
+        finish=choice.get('finish_reason')
+        if finish!='stop':
+            if finish=='length':
+                raise InvalidCompletion(f"Truncated response ({max_tokens} token limit)")
+            raise InvalidCompletion("Completion ended without stop")
+        text=choice['message']['content']
+        if not isinstance(text,str) or not text.strip():
+            raise InvalidCompletion("Empty completion content")
+        return text
+    except (KeyError,IndexError,TypeError,AttributeError):
+        raise InvalidCompletion("Missing completion choice or message content") from None

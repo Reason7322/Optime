@@ -5,6 +5,7 @@ from PySide6.QtCore import QObject, Signal, Slot, QTimer
 
 import client
 import models
+import memory
 
 
 class Runtime(QObject):
@@ -29,6 +30,7 @@ class Runtime(QObject):
         self.memoryCancel=threading.Event()
         self.memoryBusy=False
         self.memoryStatus='Idle'
+        self.preferTitle=False
         self.enabled=False
         self.worker=None
         self.served=''
@@ -41,9 +43,12 @@ class Runtime(QObject):
 
     @Slot(result='QVariantMap')
     def info(self):
+        latest=self.lib.run('select mid,reason from memory_issues order by updated desc limit 1').fetchone()
         return dict(profiles=self.profiles(),status=self.status,working=self.working,
                     owned=self.manager.owned(),memoryStatus=self.memoryStatus,
                     waiting=self.lib.one('select count(*) from pending where attempts<3')[0],
+                    legacy=self.lib.one('select count(*) from pending where attempts>=3 and mid not in (select mid from memory_issues)')[0],
+                    issue=f"Message {latest[0]} · {latest[1]}" if latest else '',
                     failed=self.lib.one('select count(*) from pending where attempts>=3')[0])
 
     @Slot(int,result='QVariantList')
@@ -60,7 +65,7 @@ class Runtime(QObject):
         self.memoryCancel.set()
 
     def schedule(self,delay=4500):
-        if self.enabled and not self.bridge.mid and self.lib.settings()['memory']=='on':
+        if self.enabled and not self.bridge.mid:
             self.idle.start(delay)
 
     @Slot()
@@ -69,20 +74,31 @@ class Runtime(QObject):
             self.schedule()
             return
         cfg=self.lib.settings()
-        if self.bridge.mid or not self.enabled or cfg['memory']!='on':
+        if self.bridge.mid or not self.enabled:
             return
-        job=self.lib.memory.job()
+        job=self.lib.title_job() if self.preferTitle else None
+        if not job and cfg['memory']=='on':
+            job=self.lib.memory.job()
+        if not job and not self.preferTitle:
+            job=self.lib.title_job()
         if not job:
             return
+        title=bool(job.get('title'))
+        self.preferTitle=not title
         cancel=self.memoryCancel=threading.Event()
         self.memoryBusy=True
-        self.memoryStatus='Maintaining memory'
+        self.memoryStatus='Naming chat' if title else 'Maintaining memory'
         self.changed.emit()
 
         def run():
             try:
-                reply=client.complete(cfg['endpoint'],cfg['model'],job['messages'],cancel)
+                reply=client.complete(cfg['endpoint'],cfg['model'],job['messages'],cancel,
+                    schema=memory.TITLE_RESPONSE if title else memory.RESPONSE,
+                    name='chat_title' if title else 'memory_operations',
+                    max_tokens=128 if title else (2400 if job['attempts'] else 1200))
                 self.maintenance.emit(job,reply,'')
+            except client.InvalidCompletion as exc:
+                self.maintenance.emit(job,exc,'')
             except Exception as exc:
                 self.maintenance.emit(job,None,str(exc) or 'Model unavailable')
         threading.Thread(target=run,daemon=True).start()
@@ -91,29 +107,32 @@ class Runtime(QObject):
     def accept(self,job,reply,error):
         self.memoryBusy=False
         self.memoryStatus='Idle'
-        delay=4500
+        title=job.get('title')
         if not self.memoryCancel.is_set():
             try:
                 if error:
-                    raise ValueError(error)
-                self.lib.memory.apply(job,reply)
-                self.memoryStatus="Idle"
-            except Exception as exc:
-                self.memoryStatus='Deferred · '+str(exc)[:140]
-                if error:
-                    # No valid reply. Retry only after another chat or explicit connection.
-                    self.enabled=False
+                    self.memoryStatus='Deferred · '+error[:120]
+                    self.enabled=False  # Retry after connection or successful foreground chat.
+                elif isinstance(reply,client.InvalidCompletion):
+                    raise reply
+                elif title:
+                    self.lib.apply_title(job,reply)
+                    self.bridge.changed.emit(False)
                 else:
+                    self.lib.memory.apply(job,reply)
+            except ValueError as exc:
+                reason=str(exc)[:140]
+                attempt=job['attempts']+1
+                if title:
                     with self.lib.db:
-                        self.lib.run('update pending set attempts=attempts+1 where mid=?',(job['mid'],))
-                delay=60000
-                if not error and job['attempts']>=2:
-                    # A malformed response must not starve newer turns. Keep the failed
-                    # job for inspection; never replay older facts over newer decisions.
-                    self.memoryStatus="Deferred · "+str(exc)[:100]
-                    delay=4500
+                        self.lib.run("update title_jobs set attempts=attempts+1,reason=? where chat=? and mid=?",
+                                     (reason,job['chat'],job['mid']))
+                else:
+                    self.lib.memory.reject(job,reason)
+                kind='Title' if title else 'Memory'
+                self.memoryStatus=f"{kind} {attempt}/3 · {reason}"
         self.changed.emit()
-        self.schedule(delay)
+        self.schedule(1000)
 
     def save_profile(self,cfg,replace=True):
         models.validate(cfg)
