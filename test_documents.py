@@ -343,3 +343,38 @@ class Documents(unittest.TestCase):
         for prompt in ('What does Record.md say about unicode?', 'Check the unicode section', 'Review the first paragraph of Record.md',
                        'Can you explain this whole algorithm?'):
             self.assertIsNone(documents.select(self.lib.db,self.pid,prompt))
+
+    def test_pasted_report_is_a_normal_turn(self):
+        from smoke import FORGE_REPORT
+        self.lib.add_sources(self.pid,[self.file])
+        cid,mid,_=self.lib.start(0,self.pid,'Hello')
+        self.lib.finish(mid,'Ready','','complete')
+        _,mid,payload=self.lib.start(cid,0,FORGE_REPORT)
+        self.assertTrue(payload['messages'][-1]['content'].startswith(FORGE_REPORT))
+        self.assertFalse(self.lib.rows('select * from analyses where mid=?',mid))
+        for text in ('Review complete. Document processing worked.',
+                     'Please review the complete document processing pipeline.',
+                     'Check the full build log. Record.md is a test fixture.',
+                     'I finished a full review of Record.md yesterday.',
+                     'Read this update. The entire document is ready.',
+                     'Documentation: Read the entire Record.md document.',
+                     FORGE_REPORT.replace('Check','Result').replace('\n',' ')):
+            with self.subTest(text=text[:50]):
+                self.assertIsNone(documents.select(self.lib.db,self.pid,text))
+
+    def test_named_whole_requests(self):
+        other=self.root/'counterstrike2.md'
+        other.write_text('other')
+        self.lib.add_sources(self.pid,[other])
+        request='Please read the document from the Sources tab.'
+        self.assertEqual(documents.select(self.lib.db,self.pid,request)['name'],other.name)
+        self.lib.add_sources(self.pid,[self.file])
+        for prompt in ('Read the entire counterstrike2.md document.',
+                       'Read the entire counterstrike2.md and list every deadline.',
+                       'Please analyze counterstrike2.md from Sources',
+                       'Read every line of counterstrike2.md',
+                       'Could you review “counterstrike2.md” in full?'):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(documents.select(self.lib.db,self.pid,prompt)['name'],other.name)
+        with self.assertRaisesRegex(ValueError,'filename'):
+            documents.select(self.lib.db,self.pid,request)

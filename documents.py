@@ -143,22 +143,21 @@ def excerpts(db,pid,query):
     return [r for _,r in sorted(best.values(),key=lambda x:-x[0])[:3]]
 
 
-WHOLE=re.compile(
-    r'\b(?:entire|entirety|whole|complete|full|every (?:page|line|section|chapter|part|word)|'
-    r'all (?:of|pages|lines|sections|chapters|parts)|cover to cover|end to end|'
-    r'from (?:start|beginning) to (?:the )?end)\b',re.I)
-ACTION=re.compile(
-    r'\b(?:read|analy[sz]e|analysis|review|summari[sz]e|summary|process|examine|inspect|'
-    r'check|audit|translate|extract|scan|go through|explain|study|compare|search|overview|'
-    r'breakdown|critique|proofread)\b',re.I)
-DOCUMENT=re.compile(
-    r'\b(?:document|file|source|text|report|book|paper|it|pages?|lines?|sections?|'
-    r'chapters?|parts?|words?|contents?)\b|\.\w+\b',re.I)
+# Interpret the object of a leading request. Never combine unrelated hits in
+# separate sentences, headings, log entries or pasted Markdown tables.
+REQUEST=re.compile(
+    r"(?:(?:can|could|would|will) you )?(?:please )?"
+    r"(?:(?P<direct>read(?: through)?|go through|analy[sz]e|review|summari[sz]e|inspect|"
+    r"study|examine|process) |(?P<scoped>check|audit|translate|extract|scan|explain|compare|search|"
+    r"critique|proofread) |(?:(?:give|provide|write|do) (?:me )?)?(?:a |an )?"
+    r"(?:complete|full|entire) (?:analysis|review|summary|overview|breakdown|critique) of )"
+    r"(?P<object>.+)",re.I)
+SCOPE=re.compile(
+    r"(?:(?:the|this|my|our|your|that) )?(?P<scope>entirety of|entire|whole|complete|full|"
+    r"every (?:page|line|section|chapter|part|word)|all (?:of|pages|lines|sections|chapters|parts))"
+    r"(?: of)?(?: |$)",re.I)
+ENDING=re.compile(r" (?:in (?:its entirety|full)|cover to cover|end to end|from (?:start|beginning) to (?:the )?end)$",re.I)
 
-
-DIRECT=re.compile(
-    r"^(?:(?:can|could|would|will) you )?(?:please )?(?:read(?: through)?|go through|"
-    r"analy[sz]e|review|summari[sz]e|inspect|study|examine|process) (.+)$",re.I)
 LOCATION=re.compile(
     r" (?:from|in|under|on) (?:(?:the|my|our|this) )?(?:project(?:['’]s)? )?"
     r"sources(?: tab| list| section)?$",re.I)
@@ -167,41 +166,51 @@ GENERIC=re.compile(r"(?:(?:the|this|my|our|your|that) )?(?:project )?(?:document
 
 def select(db,pid,query,sid=0,*,attached=False):
     """Explicit selection wins. Never guess between documents or projects."""
-    if not sid and (not pid or not ACTION.search(query)):
+    if not sid and not pid:
         return None
     sql="""select s.id,s.name,s.size,i.sha from sources s
         join source_info i on i.sid=s.id where s.project=?"""
     if sid:
         matches=[dict(r) for r in db.execute(sql+" and s.id=?",(pid,sid))]
     else:
-        whole=WHOLE.search(query)
-        # Match the object of a direct request, not questions about a passage.
-        direct=DIRECT.fullmatch(' '.join(query.split()).rstrip(' !?.'))
-        if not whole and not direct:
+        text=re.split(r'[.!?]\s+',query.strip(),maxsplit=1)[0]
+        text=' '.join(text.split()).rstrip(' !?.')
+        request=REQUEST.fullmatch(text)
+        if not request:
             return None
+        obj=re.split(r',? (?:and|then) (?:summari[sz]e|explain|tell|list|give|answer|report|identify|analy[sz]e)\b',
+                     request['object'].casefold(),maxsplit=1)[0]
+        scope=SCOPE.match(obj)
+        ending=ENDING.search(obj)
+        whole=bool(scope or ending or not (request['direct'] or request['scoped']))
+        if request['scoped'] and not whole:
+            return None
+        obj=obj[:ending.start()] if ending else obj
+        location=LOCATION.search(obj)
+        if attached and not location:
+            return None
+        obj=LOCATION.sub('',obj)
         rows=[dict(r) for r in db.execute(sql,(pid,))]
-        if not whole:
-            obj=re.split(r',? (?:and|then) (?:summari[sz]e|explain|tell|list|give|answer|report|identify|analy[sz]e)\b',direct[1].casefold(),maxsplit=1)[0]
-            location=LOCATION.search(obj)
-            if attached and not location:
-                return None
-            name=LOCATION.sub('',obj).strip(' "“”\'‘’`')
-            matches=[r for r in rows if r['name'].casefold()==name]
-            if not matches:
-                if not GENERIC.fullmatch(name):
-                    if location:
-                        raise ValueError("Check the document name in this project's Sources.")
-                    return None
+        # Match literal names first, including filenames beginning with "Full ".
+        quotes=' "“”\'‘’`'
+        matches=[r for r in rows if r['name'].casefold()==obj.strip(quotes)]
+        if not matches:
+            name=obj[scope.end():] if scope else obj
+            name=re.sub(r'^(?:the|this|my|our|your|that) ','',name)
+            generic=GENERIC.fullmatch(name) or (whole and name=='it')
+            if scope and not name and scope['scope'].startswith(('every ','all ')):
+                generic=True
+            if generic:
                 if not rows and not location:
                     return None
                 matches=rows
-        else:
-            lower=query.casefold()
-            matches=[r for r in rows if re.search(r'(?<![\w.-])'+re.escape(r['name'].casefold())+r'(?![\w-])',lower)]
-            if not matches and not DOCUMENT.search(query):
-                return None
-            if not matches and len(rows)==1 and not re.search(r'\w+\.\w+\b',query):
-                matches=rows
+            else:
+                name=re.sub(r'^(?:document|file|source) | (?:document|file|source)$','',name).strip(quotes)
+                matches=[r for r in rows if r['name'].casefold()==name]
+                if not matches:
+                    if location or (whole and re.fullmatch(r'[\w.-]+\.\w+',name)):
+                        raise ValueError("Check the document name in this project's Sources.")
+                    return None
     if len(matches)!=1:
         raise ValueError("Choose one document by including its exact filename in your message. Check this project's Sources for names.")
     return matches[0]

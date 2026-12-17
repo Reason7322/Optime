@@ -1,6 +1,7 @@
 """Only explicit, regular text files. Store bytes losslessly as UTF-8 in SQLite."""
 import json
 import os
+import re
 import stat
 from pathlib import Path
 
@@ -22,11 +23,26 @@ def open_regular(path):
         os.close(parent)
 
 
-def validate_path(path):
-    if (path.anchor != "/" or len(path.parts)<2 or ".." in path.parts or path.resolve(strict=True) != path or
-            path.parts[1] in ('dev','sys','proc') or path.name.startswith('.') or
-            not path.name.isprintable() or path.suffix[1:].lower() not in TYPES):
-        raise ValueError("Select a regular local text or source file without symbolic links")
+def validate_path(path, *, allow_extensionless=False):
+    if path.anchor != "/" or len(path.parts)<2:
+        raise ValueError("Select an absolute local file path")
+    if ".." in path.parts:
+        raise ValueError("Parent directory traversal is unsupported")
+    if path.parts[1] in ('dev','sys','proc'):
+        raise ValueError("Files in system directories /dev, /sys and /proc are unsupported")
+    if path.name.startswith('.'):
+        raise ValueError("Cannot attach hidden files")
+    if not path.name.isprintable():
+        raise ValueError("Filename contains non-printable characters")
+    if path.is_symlink() or path.resolve(strict=True) != path:
+        raise ValueError("Select a file without symbolic links in its path")
+    if not stat.S_ISREG(path.lstat().st_mode):
+        raise ValueError("Only regular files are supported")
+    if path.suffix or path.name.endswith('.'):
+        if path.suffix[1:].lower() not in TYPES:
+            raise ValueError(f"Unsupported file extension: {path.suffix or '.'}")
+    elif not allow_extensionless:
+        raise ValueError("Project Sources require a supported text or source file extension")
 
 
 def read_files(paths, existing=()):
@@ -36,7 +52,7 @@ def read_files(paths, existing=()):
     total = sum(f['size'] for f in files)
     for value in paths:
         path = Path(value)
-        validate_path(path)
+        validate_path(path,allow_extensionless=True)
         fd = open_regular(path)
         with os.fdopen(fd,'rb') as file:
             info = os.fstat(fd)
@@ -46,7 +62,7 @@ def read_files(paths, existing=()):
         total += len(raw)
         if len(raw)>MAX_FILE or total>MAX_TOTAL:
             raise ValueError("Limit 1 MiB per file, 2 MiB per message. Nothing was truncated.")
-        if b'\x00' in raw:
+        if b'\x00' in raw or (not path.suffix and re.search(rb'[\x01-\x08\x0e-\x1f\x7f]',raw)):
             raise ValueError("Binary files are unsupported")
         try:
             text = raw.decode('utf-8')

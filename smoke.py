@@ -12,6 +12,12 @@ from PySide6.QtCore import QTimer, QObject, QPointF, Qt
 from PySide6.QtTest import QTest
 
 
+# Exact Markdown pasted into the offscreen composer, including hard breaks.
+FORGE_REPORT="""# Example
+
+Synthetic project update."""
+
+
 class Mock(BaseHTTPRequestHandler):
     def log_message(self,*args):
         pass
@@ -801,6 +807,75 @@ def run(app,win,bridge,root):
             print("PASS · ordinary composer, 1 completion, no tools, exact synthetic bytes",
                   coverage,"input",server.last_input,"reserved",sent['max_tokens'],flush=True)
             shot("chat-read")
+            # Paste into an existing project conversation with multiple Sources.
+            # Only the offscreen platform owns a private, in-process clipboard.
+            click("newProject")
+            item("projectName").setProperty("text","Hotfix")
+            click("saveProject")
+            pid=bridge.pid
+            for name in ("North.md","South.txt"):
+                source=root/name
+                source.write_text("Zebra")
+                bridge.lib.add_sources(pid,[source])
+            cid,mid,_=bridge.lib.start(0,pid,"Hello")
+            bridge.lib.finish(mid,"Ready","","complete")
+            bridge.changed.emit(False)
+            wait(150)
+            click("recent0")
+            assert bridge.cid==cid and len(bridge.lib.sources(pid))==2
+
+            def ordinary_turn(body):
+                before=len(server.requests)
+                click("submit")
+                for _ in range(240):
+                    if not bridge.mid:
+                        break
+                    wait(25)
+                assert bridge.cid==cid and not bridge.mid and len(server.requests)>before
+                history=bridge.lib.history(cid)
+                assert history[-2]['body']==body and history[-1]['status']=='complete'
+                assert not json.loads(history[-1]['request'])['document']
+                assert not bridge.lib.rows("select * from analyses where project=?",pid)
+                request=server.requests[before]
+                assert request.get('tools') and request['messages'][-1]['role']=='user'
+                return request['messages'][-1]['content']
+
+            composer=item("composer")
+            if app.platformName()=="offscreen":
+                win.requestActivate()
+                wait(150)
+                app.clipboard().setText(FORGE_REPORT)
+                assert app.clipboard().text()==FORGE_REPORT
+                composer.forceActiveFocus()
+                assert composer.hasActiveFocus()
+                QTest.keyClick(win,Qt.Key_V,Qt.ControlModifier)
+            else:
+                composer.setProperty("text",FORGE_REPORT)
+            wait(150)
+            pasted=composer.property("text")
+            assert pasted==FORGE_REPORT,(len(pasted),len(FORGE_REPORT),pasted[:60])
+            assert ordinary_turn(FORGE_REPORT).startswith(FORGE_REPORT)
+            print("PASS · original Forge report, ordinary project turn, no analysis, SHA-256",
+                  hashlib.sha256(FORGE_REPORT.encode()).hexdigest(),flush=True)
+            report=root/"report"
+            content="Próba 🌍\r\nExtensionless attachment 581."
+            report.write_bytes(content.encode())
+            mime=QMimeData()
+            mime.setUrls([QUrl.fromLocalFile(str(report))])
+            point=composer.mapToScene(QPointF(15,15)).toPoint()
+            args=(Qt.CopyAction,mime,Qt.LeftButton,Qt.NoModifier)
+            QCoreApplication.sendEvent(win,QDragEnterEvent(point,*args))
+            QCoreApplication.sendEvent(win,QDropEvent(QPointF(point),*args))
+            wait(120)
+            assert bridge.attached()==[dict(name='report',size=len(content.encode()))]
+            question="Read this file."
+            composer.setProperty("text",question)
+            shot("hotfix-attachment")
+            turn=ordinary_turn(question)
+            refs=json.loads(turn.split('inside)\n',1)[1].split('\nEND REFERENCES',1)[0])
+            assert refs==[dict(filename='report',content=content)]
+            print("PASS · report dropped into composer, exact UTF-8 and CRLF received by mock",
+                  len(content.encode()),"bytes",flush=True)
             check_workspace()
             click("files")
             shot("library")

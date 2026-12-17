@@ -107,6 +107,44 @@ class Features(unittest.TestCase):
         _,_,retry=restored.start(c,0,'',restored.history(c)[1]['id'])
         self.assertEqual(retry,payload)
 
+    def test_extensionless_attachment(self):
+        p=self.root/'report'
+        raw='Zażółć 🌍\r\n'.encode()
+        p.write_bytes(raw)
+        self.assertEqual(attachments.read_files([p]),[dict(name='report',size=len(raw),text=raw.decode())])
+        with self.assertRaises(ValueError):
+            attachments.validate_path(p)  # Project Source policy is unchanged.
+        for data,reason in [(b'a\0b','Binary'),(b'\xff','UTF-8'),(b'\x01\x02','Binary'),
+                            (b'x'*(attachments.MAX_FILE+1),'1 MiB')]:
+            p.write_bytes(data)
+            with self.assertRaisesRegex(ValueError,reason):
+                attachments.read_files([p])
+        p.write_bytes(b'a'*attachments.MAX_FILE)
+        files=attachments.read_files([p,p])
+        with self.assertRaisesRegex(ValueError,'2 MiB'):
+            attachments.read_files([p],files)
+        with self.assertRaisesRegex(ValueError,'10 files'):
+            attachments.read_files([p]*11)
+
+    def test_attachment_paths(self):
+        p=self.root/'report'
+        p.write_text('text')
+        link=self.root/'alias'
+        link.symlink_to(p)
+        parent=self.root/'parent'
+        parent.symlink_to(self.root)
+        fifo=self.root/'pipe'
+        os.mkfifo(fifo)
+        for name in ('report.exe','.secret','report.'):
+            (self.root/name).write_text('text')
+        for path,reason in [(link,'symbolic'),(parent/'report','symbolic'),(fifo,'regular'),
+                            (self.root,'regular'),(self.root/'report.exe','extension'),
+                            (self.root/'report.','extension'),(self.root/'.secret','hidden'),
+                            (Path('relative'),'absolute'),(self.root/'..'/'report','traversal'),
+                            (Path('/proc/version'),'system')]:
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError,reason):
+                attachments.read_files([path])
+
     def test_bad_files(self):
         for name,data in [('a.exe',b'no'),('test.md',b'a'*1048577),('bad.txt',b'ab\x00')]:
             path=self.root/name
