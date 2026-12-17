@@ -23,7 +23,9 @@ class Mock(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path=='/props':
-            return self.reply(dict(default_generation_settings=dict(n_ctx=8192)))
+            return self.reply(dict(default_generation_settings=dict(n_ctx=8192),
+                                   chat_template_caps=dict(supports_reasoning_effort=True,
+                                                           reasoning_effort_levels=['low','high','xhigh'])))
         if self.path=='/health':
             return self.reply(dict(status='ok'))
         self.reply(dict(data=[dict(id='Mock chat')]))
@@ -110,6 +112,15 @@ def run(app,win,bridge,root):
         QTest.mouseClick(win,Qt.LeftButton,Qt.NoModifier,point)
         wait(90)
 
+    def waitfor(name,ms=1500):
+        until=time.monotonic()+ms/1000
+        while time.monotonic()<until:
+            try:
+                return item(name)
+            except AssertionError:
+                wait(50)
+        raise AssertionError(name)
+
     def shot(name):
         wait(90)
         assert win.grabWindow().save(str(root/(name+'.png')))
@@ -157,7 +168,21 @@ def run(app,win,bridge,root):
             fake=root/'Mock profile.gguf'
             fake.write_bytes(b'GGUF')
             assert bridge.runtime.action('add',{'path':str(fake.resolve())})
-            click("models")
+            # The composer model selector opens the compact popover, not Settings.
+            click("modelButton")
+            wait(120)
+            assert item("modelMenu").property("visible")
+            assert not item("preferences").property("visible")
+            shot("modelmenu")
+            waitfor("effortHigh")
+            click("effortHigh")
+            assert bridge.lib.settings()['reasoning']=='high'
+            QTest.keyClick(win,Qt.Key_Escape)
+            click("settings")
+            wait(120)
+            assert not item("modelMenu").property("visible")
+            click("localModels")
+            wait(150)
             click("parameters")
             import socket
             with socket.socket() as test:
@@ -210,6 +235,8 @@ def run(app,win,bridge,root):
             wait(520)
             assert not bridge.mid and bridge.lib.history(bridge.cid)[-1]['status']=='complete'
             assert server.requests[0]['messages'][0]==dict(role='system',content='Use metric units.')
+            # The persisted effort selection must reach the wire, not just the UI.
+            assert server.requests[0].get('chat_template_kwargs')=={'reasoning_effort':'high'}
             assert "AGENTS.md" in server.requests[0]['messages'][1]['content']
             assert server.counted==server.requests[0]['messages']
             assert bridge.stats['output']==120 and bridge.stats['generationRate']==30

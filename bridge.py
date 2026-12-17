@@ -1,12 +1,14 @@
 import attachments
 import contextfiles
 import metrics
+import models
 from runtime import Runtime
 import threading
 import toolflow
 import time
 from PySide6.QtCore import QObject, Signal, Slot, QUrl
 from PySide6.QtGui import QGuiApplication
+from urllib.parse import urlsplit
 import appearance
 import archive
 import client
@@ -45,6 +47,8 @@ class Bridge(QObject):
         self.imported.connect(self.after_import)
         self.context = contextfiles.ContextFiles(self.lib.path.parent)
         self.toollog = []
+        self.advertised = {}
+        self.caps = {}
 
     @Slot(result='QVariantMap')
     def state(self):
@@ -75,7 +79,8 @@ class Bridge(QObject):
             section(0)
         count = l.one("select count(*) from messages where chat=?",self.cid)[0] if self.cid else 0
         overview = l.overview(self.pid,self.counts.get(self.pid,10)+1) if self.pid and not self.cid else []
-        return dict(cfg=cfg, palette=self.palettes[cfg['theme']], themes=list(self.palettes),
+        return dict(cfg=dict(cfg,name=models.display(cfg['model'])), palette=self.palettes[cfg['theme']],
+                    themes=list(self.palettes),
                     directory=str(self.theme_dir), library=str(l.path.parent), themeErrors='\n'.join(self.errors),
                     nav=nav, projects=projects, project=project, cid=self.cid,pid=self.pid,
                     chat=chat, overview=overview[:self.counts.get(self.pid,10)],
@@ -101,6 +106,52 @@ class Bridge(QObject):
     @Slot(result='QVariantList')
     def attached(self):
         return [dict(name=f['name'],size=f['size']) for f in self.files.get(self.draft_key(),[])]
+
+    @Slot(result='QVariantList')
+    def model_options(self):
+        """Merged chooser entries: advertised ids, local profiles and the current model."""
+        cfg = self.lib.settings()
+        items = []
+        seen = set()
+        for name in self.advertised.get(cfg['endpoint'], []):
+            seen.add(name)
+            items.append(dict(id=name, name=models.display(name), selected=name == cfg['model'],
+                              loaded=name == self.runtime.served))
+        for profile in self.runtime.profiles():
+            path = profile['path']
+            if path in seen:
+                continue
+            seen.add(path)
+            items.append(dict(id=path, name=models.display(path), selected=path == cfg['model'],
+                              loaded=path == self.runtime.served))
+        if cfg['model'] not in seen:
+            items.insert(0, dict(id=cfg['model'], name=models.display(cfg['model']),
+                                 selected=True, loaded=cfg['model'] == self.runtime.served))
+        return items
+
+    @Slot(result='QVariantMap')
+    def effort_caps(self):
+        """Reasoning levels advertised by the connected backend; empty when unknown."""
+        return self.caps.get(self.lib.settings()['endpoint'], {})
+
+    @Slot()
+    def probe_caps(self):
+        """Background /props probe so the effort control reflects real backend support."""
+        url = self.lib.settings()['endpoint']
+        if url in self.caps:
+            return
+        def run():
+            try:
+                root = urlsplit(url)
+                if root.path.rstrip('/') != '/v1':
+                    self.caps[url] = {}
+                    return
+                props = client.request_json(f'{root.scheme}://{root.netloc}', '/props')
+                self.caps[url] = props.get('chat_template_caps') or {}
+            except Exception:
+                self.caps[url] = {}
+            self.changed.emit(False)
+        threading.Thread(target=run, daemon=True).start()
 
     @Slot('QVariantList',result=bool)
     def attach(self,urls):
@@ -166,6 +217,8 @@ class Bridge(QObject):
                 client.validate(a['endpoint'])
                 if not a['model'].strip():
                     raise ValueError("Enter a model name")
+                if a.get('reasoning','') not in ('','off','low','high','xhigh'):
+                    raise ValueError("Unsupported reasoning effort")
                 if a['temperature'] and not 0<=float(a['temperature'])<=2:
                     raise ValueError("Temperature must be 0–2")
                 if a['max_tokens'] and not 1<=int(a['max_tokens'])<=10000000:
@@ -188,6 +241,16 @@ class Bridge(QObject):
                 self.limit += 60
             elif op=='expand':
                 l.change(op,item,value)
+            elif op=='effort':
+                if value not in ('','off','low','high','xhigh'):
+                    raise ValueError("Unsupported reasoning effort")
+                l.save(reasoning=value)
+            elif op=='selectModel':
+                if not isinstance(value,str) or not value.strip():
+                    raise ValueError("Choose a model")
+                l.save(model=value.strip())
+                if self.runtime.served and value.strip()!=self.runtime.served:
+                    self.notice.emit("Model selected · it is not running. Load it under Settings → Local models.")
             elif self.mid:
                 raise ValueError("Stop the current response first")
             elif op=='open':
@@ -274,6 +337,7 @@ class Bridge(QObject):
             found=client.models(url)
             if not found:
                 raise ValueError("No models advertised")
+            self.advertised[url]=found
             self.discovered.emit(url,found)
         except Exception as exc:
             self.notice.emit(str(exc))

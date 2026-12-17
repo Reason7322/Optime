@@ -7,7 +7,7 @@ ApplicationWindow {
     width: 1180; height: 800
     minimumWidth: 480; minimumHeight: 470
     visible: true
-    title: s.cid ? s.chat.title+" · LlmUi" : "LlmUi"
+    title: s.cid ? s.chat.title+" · Optime" : "Optime"
     property var s: api.state()
     property var t: s.palette
     property var runtimeState: control.info()
@@ -24,6 +24,10 @@ ApplicationWindow {
         editor.mid=0; editor.mode=title; content.text=text; editor.open()
     }
     function formattedSize(size) { return size<1024 ? size+" B" : (size/1024).toFixed(1)+" KiB" }
+    function effortLabel() {
+        const e=s.cfg.reasoning
+        return e==="off" ? "Off" : ({low:"Low",high:"High",xhigh:"Max"})[e] || ""
+    }
     function speed(m) {
         return m.generationRate ? m.generationRate.toFixed(1)+" tok/s" :
             m.wallRate ? "≈"+m.wallRate.toFixed(1)+" tok/s overall" : m.output ? m.output+" tokens" : "Timing unavailable"
@@ -164,9 +168,10 @@ ApplicationWindow {
             Btn { visible: !win.sidebar; text: "◫"; hint: "Show sidebar"; typeSize: 22; onClicked: win.sidebar=true }
             Btn { visible: !win.sidebar; text: "✎"; hint: "New chat"; typeSize: 20; onClicked: win.openChat(0,0) }
             Btn {
-                text: win.s.cfg.model+"  ⌄"
+                objectName: "models"
+                text: win.s.cfg.name+(win.effortLabel() ? " · "+win.effortLabel() : "")+"  ⌄"
                 Layout.maximumWidth: main.width*0.32
-                objectName: "models"; hint: "Local models"; onClicked: modelsPanel.open()
+                hint: "Choose model and reasoning effort"; onClicked: modelMenu.openFrom(this)
             }
             Btn {
                 objectName: "context"
@@ -306,10 +311,12 @@ ApplicationWindow {
         }
     }
     Preferences { id: prefs }
+    ModelMenu { id: modelMenu }
     MemoryPanel { id: memoryPanel }
     ModelsPanel { id: modelsPanel }
     ContextPanel { id: contextPanel }
     WorkspacePanel { id: workspaceSheet }
+    property alias modelMenu: modelMenu
     FileDialog {
         id: attachmentPicker
         fileMode: FileDialog.OpenFiles

@@ -42,6 +42,24 @@ class Storage(unittest.TestCase):
         l.change('delete',b)
         self.assertEqual(l.chats()[0]['id'],c)
 
+    def test_reasoning_effort_payload(self):
+        l = self.lib
+        c, m, payload = l.start(0, 0, 'Hi')
+        l.finish(m, 'OK', '', 'complete')
+        self.assertNotIn('chat_template_kwargs', payload)
+        l.save(reasoning='high')
+        _, m, payload = l.start(c, 0, 'Again')
+        self.assertEqual(payload['chat_template_kwargs'], {'reasoning_effort': 'high'})
+        l.finish(m, 'OK', '', 'complete')
+        l.save(reasoning='off')
+        _, m, payload = l.start(c, 0, 'Again')
+        self.assertEqual(payload['chat_template_kwargs'], {'enable_thinking': False})
+        l.finish(m, 'OK', '', 'complete')
+        l.save(reasoning='')
+        _, m, payload = l.start(c, 0, 'Again')
+        self.assertNotIn('chat_template_kwargs', payload)
+        l.finish(m, 'OK', '', 'complete')
+
     def test_branch(self):
         l = self.lib
         c, m, _ = l.start(0,0,'first')

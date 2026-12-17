@@ -31,6 +31,7 @@ class Runtime(QObject):
         self.memoryStatus='Idle'
         self.enabled=False
         self.worker=None
+        self.served=''
 
     def profiles(self):
         found={str(p):models.profile(p) for p in (models.SWIFT,models.ORIGINAL) if p.is_file()}
@@ -189,9 +190,11 @@ class Runtime(QObject):
         self.working=False
         if error:
             self.status="Unavailable · "+error
+            self.served=''
         elif url:
             self.external=not self.manager.owned()
             self.status=('External · ' if self.external else 'Loaded · ')+name
+            self.served=name
             try:
                 self.lib.save(endpoint=url,model=name,capacity='')
             except Exception as exc:
@@ -205,6 +208,7 @@ class Runtime(QObject):
                 self.monitor.start()
         else:
             self.status='Stopped'
+            self.served=''
             self.monitor.stop()
         self.changed.emit()
 

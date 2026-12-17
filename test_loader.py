@@ -41,6 +41,14 @@ class LoaderTests(unittest.TestCase):
                 (entry/'status').write_text(f'Name:\tllama-server\nState:\t{state} (fixture)\n')
                 self.assertEqual(bool(models.other_server()), state=='S')
 
+    def test_display_names_hide_backend_details(self):
+        self.assertEqual(models.display(str(models.SWIFT)), 'Qwen4 Swift')
+        self.assertEqual(models.display(str(models.ORIGINAL)), 'Qwen4 35B')
+        self.assertEqual(models.display('ukisai_Swift-Qwen4-35B-A3B-Q4_K_M.gguf'), 'Qwen4 35B')
+        self.assertEqual(models.display('/srv/models/random-weight-Q8_0.gguf'), 'Local model')
+        self.assertEqual(models.display('Mock chat'), 'Mock chat')
+        self.assertEqual(models.display(''), 'No model selected')
+
     def test_listener_without_server_is_not_owned(self):
         manager = models.Manager(self.root)
         with socket.socket() as listener:

@@ -26,12 +26,14 @@ def configure_picker():
 
 
 def main():
-    parser = argparse.ArgumentParser(prog="LlmUi", description='LlmUi · local chat')
+    parser = argparse.ArgumentParser(prog="Optime", description='Optime · local chat')
     parser.add_argument('--library',type=Path)
     parser.add_argument('--smoke',type=Path,help='Run isolated UI checks using a fresh test directory')
     args=parser.parse_args()
     configure_picker()
     app=QApplication([sys.argv[0]])
+    # The stored application name keeps existing profile directories reachable;
+    # only user-facing branding says Optime.
     app.setApplicationName("LlmUi")
     app.setDesktopFileName("LlmUi")
     if args.smoke:
@@ -40,7 +42,7 @@ def main():
     try:
         lib=Library(directory)
     except Exception as exc:
-        QMessageBox.critical(None,'Cannot open LlmUi library',f"{directory}\n{exc}\nCheck permissions and close other instances.")
+        QMessageBox.critical(None,'Cannot open Optime library',f"{directory}\n{exc}\nCheck permissions and close other instances.")
         return 1
     bridge=Bridge(lib,directory/'themes')
     engine=QQmlApplicationEngine()

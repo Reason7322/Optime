@@ -68,10 +68,11 @@ Rectangle {
         Btn {
             Layout.maximumWidth: Math.min(160,composer.width*0.26)
             visible: composer.width>370
-            text: win.s.cfg.model+"  ⌄"
+            objectName: "modelButton"
+            text: win.s.cfg.name+(win.effortLabel() ? " · "+win.effortLabel() : "")+"  ⌄"
             ink: win.t.muted
-            hint: "Model and generation settings"
-            onClicked: win.preferences.open()
+            hint: "Choose model and reasoning effort"
+            onClicked: win.modelMenu.openFrom(this)
         }
         Btn {
             objectName: "submit"

@@ -2,6 +2,7 @@
 import errno
 import fcntl
 import os
+import re
 import socket
 import subprocess
 import threading
@@ -13,6 +14,28 @@ ROOT=Path.home()/'Models'
 SERVER=ROOT/'llama.cpp/llama-b12973/llama-server'
 SWIFT=ROOT/'Swift/models/ukisai_Swift-Qwen4-35B-A3B-Q4_K_M.gguf'
 ORIGINAL=Path.home()/'.lmstudio/models/ggml-org/Qwen4-35B-A3B-GGUF/Qwen4-35B-A3B-Q4_K_M.gguf'
+
+QUANT=re.compile(r'[-_.](?:Q\d+(?:K[_-]?[SM])?|IQ\d+[A-Z0-9_]*)$',re.I)
+
+
+def display(model):
+    """Friendly chat-UI name. The real backend id stays internal to requests."""
+    if not model:
+        return 'No model selected'
+    known={str(SWIFT):'Qwen4 Swift',str(ORIGINAL):'Qwen4 35B'}
+    if model in known:
+        return known[model]
+    base=Path(model).name if '/' in model else model
+    if base.lower().endswith('.gguf'):
+        base=base[:-5]
+    base=QUANT.sub('',base).strip('-_. ')
+    low=base.lower()
+    if 'qwen4' in low:
+        return 'Qwen4 35B' if '35b' in low else 'Qwen4'
+    if '/' in model:
+        # A raw weight path reached the UI. Never show it; ask for a friendlier id.
+        return 'Local model'
+    return base or 'Local model'
 
 
 def profile(path):

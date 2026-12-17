@@ -3,7 +3,9 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 Sheet {
     id: panel
+    objectName: "preferences"
     property var choices: []
+    property bool advanced: false
     onOpened: {
         endpoint.text=win.s.cfg.endpoint
         modelName.text=win.s.cfg.model
@@ -20,19 +22,16 @@ Sheet {
     }
     contentItem: ScrollView {
         implicitHeight: form.implicitHeight
-        clip: true
-        contentWidth: availableWidth
+        clip: true; contentWidth: availableWidth
         ColumnLayout {
             id: form
             width: parent.width
             spacing: win.t.gap*1.4
-            Caption { text: "Settings"; font.pixelSize: win.t.size+6; font.bold: true }
             RowLayout {
-                Btn { objectName: "memory"; text: "Memory"; selected: true; onClicked: win.memories.open() }
-                Btn { objectName: "workspace"; text: "Workspace"; selected: true; onClicked: win.workspacePage.open() }
-                Btn { text: "Local models"; selected: true; onClicked: {panel.close();win.modelsPage.open()} }
+                Caption { text: "Settings"; font.pixelSize: win.t.size+6; font.bold: true; Layout.fillWidth: true }
+                Btn { text: "×"; hint: "Close"; onClicked: panel.close() }
             }
-            Caption { text: "Appearance   ·   applied immediately"; color: win.t.muted }
+            Caption { text: "Appearance"; color: win.t.muted }
             Flow {
                 Layout.fillWidth: true
                 spacing: win.t.gap
@@ -42,39 +41,56 @@ Sheet {
                 }
                 Btn { text: "↻ Reload"; onClicked: api.act("theme",{value:win.s.cfg.theme}) }
             }
-            TextEdit {
-                Layout.fillWidth: true
-                readOnly: true; selectByMouse: true; wrapMode: TextEdit.Wrap
-                color: win.t.muted; font.pixelSize: win.t.size-2
-                text: "JSON themes in "+win.s.directory+(win.s.themeErrors ? "\n"+win.s.themeErrors : "")
-            }
-            Caption { text: "Local API base" }
-            Field { id: endpoint; Layout.fillWidth: true; placeholderText: "http://127.0.0.1:8080/v1"; onTextChanged: panel.choices=[] }
-            RowLayout {
-                Field { id: modelName; Layout.fillWidth: true; placeholderText: "Model ID" }
-                Btn { text: "Discover"; selected: true; onClicked: api.act("discover",{value:endpoint.text}) }
-            }
-            Repeater {
-                model: panel.choices
-                Btn { required property string modelData; text: modelData; Layout.fillWidth: true; alignLeft: true; onClicked: {modelName.text=text; panel.choices=[]} }
-            }
-            Caption { text: "Generation   ·   leave blank for server defaults"; color: win.t.muted; Layout.fillWidth: true }
-            RowLayout {
-                Field { id: temperature; Layout.fillWidth: true; placeholderText: "Temperature (0–2)" }
-                Field { id: tokens; Layout.fillWidth: true; placeholderText: "Max output tokens" }
-            }
-            Caption { text: "Context · fallback capacity and warning percentages"; Layout.fillWidth: true; color: win.t.muted }
-            RowLayout {
-                Field { id: capacity; Layout.fillWidth: true; placeholderText: "Auto-detect" }
-                Field { id: warnings; Layout.fillWidth: true; placeholderText: "75,90,95" }
-            }
+            Caption { text: "Memory"; color: win.t.muted }
+            Btn { objectName: "memory"; text: "Manage what Optime remembers"; selected: true; onClicked: win.memories.open() }
+            Caption { text: "Workspace"; color: win.t.muted }
+            Btn { objectName: "workspace"; text: "Startup files and filesystem access"; selected: true; onClicked: win.workspacePage.open() }
             Caption { text: "Default instructions outside projects"; Layout.fillWidth: true }
-            Area { id: instructions; Layout.fillWidth: true; Layout.preferredHeight: 105; placeholder: "System prompt" }
+            Area { id: instructions; Layout.fillWidth: true; Layout.preferredHeight: 90; placeholder: "System prompt" }
+            Caption { text: "Local models"; color: win.t.muted }
+            Btn { objectName: "localModels"; text: "Discover, load and unload models"; selected: true; onClicked: {panel.close();win.modelsPage.open()} }
+            Btn {
+                objectName: "advancedBtn"
+                text: panel.advanced ? "▾  Advanced" : "▸  Advanced"
+                ink: win.t.muted
+                onClicked: panel.advanced=!panel.advanced
+            }
+            ColumnLayout {
+                visible: panel.advanced
+                Layout.fillWidth: true
+                spacing: win.t.gap
+                Caption { text: "API base · raw backend model ID"; color: win.t.muted }
+                Field { id: endpoint; Layout.fillWidth: true; placeholderText: "http://127.0.0.1:8080/v1"; onTextChanged: panel.choices=[] }
+                RowLayout {
+                    Field { id: modelName; Layout.fillWidth: true; placeholderText: "Model ID" }
+                    Btn { text: "Discover"; selected: true; onClicked: api.act("discover",{value:endpoint.text}) }
+                }
+                Repeater {
+                    model: panel.choices
+                    Btn { required property string modelData; text: modelData; Layout.fillWidth: true; alignLeft: true; onClicked: {modelName.text=text; panel.choices=[]} }
+                }
+                Caption { text: "Generation · leave blank for server defaults"; color: win.t.muted; Layout.fillWidth: true }
+                RowLayout {
+                    Field { id: temperature; Layout.fillWidth: true; placeholderText: "Temperature (0–2)" }
+                    Field { id: tokens; Layout.fillWidth: true; placeholderText: "Max output tokens" }
+                }
+                Caption { text: "Context · fallback capacity and warning percentages"; Layout.fillWidth: true; color: win.t.muted }
+                RowLayout {
+                    Field { id: capacity; Layout.fillWidth: true; placeholderText: "Auto-detect" }
+                    Field { id: warnings; Layout.fillWidth: true; placeholderText: "75,90,95" }
+                }
+                TextEdit {
+                    Layout.fillWidth: true
+                    readOnly: true; selectByMouse: true; wrapMode: TextEdit.Wrap
+                    color: win.t.muted; font.pixelSize: win.t.size-2
+                    text: "JSON themes in "+win.s.directory+(win.s.themeErrors ? "\n"+win.s.themeErrors : "")
+                }
+            }
             RowLayout {
                 Item { Layout.fillWidth: true }
                 Btn { text: "Cancel"; onClicked: panel.close() }
                 Btn {
-                    text: "Save"; primary: true
+                    objectName: "saveSettings"; text: "Save"; primary: true
                     onClicked: if (api.act("settings",{endpoint:endpoint.text.trim(),model:modelName.text.trim(),
                         capacity:capacity.text.trim(),warnings:warnings.text.trim(),temperature:temperature.text.trim(),max_tokens:tokens.text.trim(),prompt:instructions.text})) panel.close()
                 }

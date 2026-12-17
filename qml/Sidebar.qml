@@ -23,7 +23,7 @@ Rectangle {
             Caption {
                 Layout.fillWidth: true
                 Layout.leftMargin: win.t.padding
-                text: "LlmUi"
+                text: "Optime"
                 font.pixelSize: win.t.size+5
                 font.weight: Font.DemiBold
             }

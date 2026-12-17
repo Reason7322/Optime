@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from contextfiles import ContextFiles, select_sections
+from contextfiles import POLICY, ContextFiles, select_sections
 
 
 class FakeStore:
@@ -60,7 +60,11 @@ class ContextFileTests(unittest.TestCase):
         loaded = ContextFiles(self.profile, home=self.home)
         self.assertEqual(loaded.error, "")
         text = loaded.startup()
-        self.assertTrue(text.startswith("Startup · identity.md"))
+        # Injected files count as supplied context: the framing must forbid
+        # redundant tool re-reads and unprompted startup reports.
+        self.assertTrue(text.startswith("The application supplied"))
+        self.assertIn("do not re-read them with tools", text)
+        self.assertIn("Startup · identity.md", text)
         self.assertIn("I am Casey.", text)
         self.assertNotIn("ignored", text)
         (self.profile / "workspace.json").write_text("{broken")
@@ -69,6 +73,10 @@ class ContextFileTests(unittest.TestCase):
         self.assertEqual(broken.data, dict(roots=[], instructions=[]))
         with self.assertRaises(ValueError):
             broken.startup()
+
+    def test_policy_forbids_redundant_startup_reads(self):
+        self.assertIn("never re-open them", POLICY)
+        self.assertIn("unless asked", POLICY)
 
     def test_access_scopes_and_recall(self):
         notes = self.qwen / "memory"

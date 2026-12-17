@@ -26,7 +26,8 @@ PRAGMA user_version=1;
 COMMIT;
 """
 DEFAULTS = dict(endpoint="http://127.0.0.1:8080/v1", model="local", prompt="",
-                temperature="", max_tokens="", theme="Dark", warnings="75,90,95", capacity="", memory="on")
+                temperature="", max_tokens="", theme="Dark", warnings="75,90,95", capacity="", memory="on",
+                reasoning="")
 
 
 def new_file(path):
@@ -244,6 +245,13 @@ class Library(ArchiveWriter):
             for k,cast in [('temperature',float),('max_tokens',int)]:
                 if cfg[k]!='':
                     payload[k]=cast(cfg[k])
+            # Reasoning effort maps to the template knobs the backend actually
+            # supports; unsupported levels are never offered by the UI.
+            effort=cfg.get('reasoning','')
+            if effort=='off':
+                payload['chat_template_kwargs']={'enable_thinking':False}
+            elif effort:
+                payload['chat_template_kwargs']={'reasoning_effort':effort}
             snapshot=json.dumps(dict(cfg,prompt=prompt,project=pid,summary=summary),ensure_ascii=False)
             mid=self.run("""insert into messages(chat,role,body,reasoning,status,stamp,request)
                 values(?,'assistant','','','streaming',datetime('now'),?)""",(cid,snapshot)).lastrowid
