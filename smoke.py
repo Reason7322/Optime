@@ -214,6 +214,188 @@ def run(app,win,bridge,root):
             assert not bridge.runtime.manager.owned() and bridge.runtime.status=='Stopped'
             print("PASS · Load → healthy owned HTTP fixture → Unload, real /proc scan",flush=True)
 
+    def check_sidebar():
+        from PySide6.QtCore import QPoint
+        win.requestActivate()
+        win.resize(1440,900)
+        win.setProperty("sidebar",True)
+        wait(150)
+        assert win.isActive()
+        lib=bridge.lib
+        assert bridge.act('theme',dict(value='Dark'))
+        click("newProject")
+        item("projectName").setProperty("text","Field notes")
+        item("projectPrompt").setProperty("text","Use metric measurements.")
+        click("saveProject")
+        pid=bridge.pid
+        titles=["Spring migration routes and observation dates along the Baltic coast",
+                "Identifying birds by song","Reed beds near the lake","Comparing binoculars",
+                "Wetland access map","Equipment for dawn surveys","Seasonal changes",
+                "A guide to nesting sites","Recording calls","Rainfall and migration","Winter census"]
+        for title in reversed(titles):
+            cid,mid,_=lib.start(0,pid,title)
+            lib.finish(mid,"The first sightings are usually in March.","","complete")
+            lib.change("rename",cid,title)
+        bridge.changed.emit(False)
+        wait(120)
+        chat="chat"+str(cid)
+        dots="options-"+chat
+        click(chat)
+        assert bridge.cid==cid
+        rail=item("sidebar")
+        main=item("mainArea")
+        menu=item("optionsMenu")
+
+        def drag(width):
+            start=QPoint(round(rail.width()),240)
+            end=QPoint(width,240)
+            halfway=(start+end)/2
+            QTest.mousePress(win,Qt.LeftButton,Qt.NoModifier,start)
+            QTest.mouseMove(win,halfway)
+            wait(65)
+            assert abs(rail.width()-halfway.x())<=1,rail.width()
+            QTest.mouseMove(win,end)
+            wait(60)
+            QTest.mouseRelease(win,Qt.LeftButton,Qt.NoModifier,end)
+            QTest.mouseMove(win,QPoint(16,30))
+            wait(100)
+            assert rail.width()==width and main.x()==width and main.width()+width==win.width()
+
+        def positioned(side):
+            wait(90)
+            assert menu.property("visible")
+            button=item(dots)
+            point=button.mapToScene(QPointF(0,0))
+            x,y,w,h=[menu.property(k) for k in ('x','y','width','height')]
+            assert 0<=x and x+w<=win.width() and 0<=y and y+h<=win.height(),(x,y,w,h)
+            gap=x-point.x()-button.width() if side=='right' else point.x()-x-w
+            assert 0<gap<=14,(side,point,x,y,w,h)
+            assert abs(y-min(point.y(),win.height()-8-h))<=1,(point,y,h)
+
+        def escape():
+            QTest.keyClick(win,Qt.Key_Escape)
+            wait(100)
+            assert not menu.property("visible")
+
+        drag(224)
+        short=item(chat).property('availableWidth')
+        assert item(chat).property('contentItem').property('truncated')
+        shot("sidebar-narrow")
+        drag(492)
+        assert item(chat).property('availableWidth')>short+250
+        shot("sidebar-expanded")
+        click("hideSidebar")
+        assert not rail.isVisible() and main.x()==0
+        click("showSidebar")
+        assert rail.isVisible() and rail.width()==492
+        shot("sidebar-reopened")
+        click(dots)
+        positioned('right')
+        shot("sidebar-right")
+        win.resize(850,640)
+        positioned('right')
+        assert rail.width()==390
+        escape()
+        win.resize(610,620)
+        wait(120)
+        assert rail.property('drawer') and rail.width()==492
+        click(dots)
+        positioned('left')
+        shot("sidebar-left")
+        QTest.mouseClick(win,Qt.LeftButton,Qt.NoModifier,QPoint(20,25))
+        wait(120)
+        assert not menu.property("visible")
+        win.resize(1440,900)
+        win.setProperty("zoom",1.5)
+        wait(160)
+        click(dots)
+        positioned('right')
+        shot("sidebar-zoom")
+        escape()
+        win.resize(480,470)
+        win.setProperty("zoom",2.0)
+        wait(180)
+        assert item("sidebarTree").height()>=rail.property("rowHeight")
+        shot("sidebar-minimum")
+        click(dots)
+        wait(80)
+        assert menu.property('visible')
+        for action in ('renameChat','move','exportChat','deleteChat','projectSources',
+                       'menuInstructions','menuMemory','menuSettings'):
+            choice=item(action)
+            bottom=choice.mapToScene(QPointF(0,choice.height())).y()
+            assert 0<bottom<=win.height() and not choice.property('contentItem').property('truncated'),action
+        shot("sidebar-minimum-menu")
+        escape()
+        win.resize(1440,710)
+        win.setProperty("zoom",1.0)
+        wait(150)
+        last="chat"+str(cid-9)
+        target=item(last)
+        QTest.mouseClick(win,Qt.RightButton,Qt.NoModifier,target.mapToScene(QPointF(80,16)).toPoint())
+        wait(150)
+        shot('sidebar-bottom')
+        assert menu.property('visible') and not item('exportChat').isVisible()
+        assert menu.property('y')<target.mapToScene(QPointF(0,0)).y()
+        assert menu.property('y')+menu.property('height')==win.height()-8
+        escape()
+        win.resize(1440,900)
+        wait(100)
+        item(chat).forceActiveFocus()
+        QTest.keyClick(win,Qt.Key_Menu)
+        positioned('right')
+        escape()
+        click("more"+str(pid))
+        assert sum(r['kind']=='chat' and r['project']==pid for r in bridge.state()['nav'])==11
+        click("less"+str(pid))
+        click("toggle"+str(pid))
+        assert not bridge.state()['projects'][0]['expanded']
+        click("toggle"+str(pid))
+        QTest.keyClick(win,Qt.Key_K,Qt.ControlModifier)
+        wait(100)
+        item('sidebarSearch').setProperty('text','Baltic coast')
+        wait(300)
+        assert len(bridge.state()['nav'])==1
+        escape()
+        assert not bridge.query
+        click(dots)
+        click('renameChat')
+        assert not menu.property('visible')
+        item('renameField').setProperty('text','Spring migration')
+        click('saveRename')
+        assert bridge.state()['chat']['title']=='Spring migration'
+        click(dots)
+        click('exportChat')
+        dest=root/'sidebar-export.json'
+        item('storagePath').setProperty('text',str(dest))
+        click('storageRun')
+        assert json.loads(dest.read_text())['title']=='Spring migration'
+        for action,control in [('menuInstructions','editContent'),('menuMemory','memoryDialog'),
+                               ('menuSettings','preferences')]:
+            click(dots)
+            click(action)
+            assert not menu.property('visible') and item(control).property('visible'),action
+            escape()
+        click(dots)
+        click("projectSources")
+        assert not bridge.cid and bridge.pid==pid and item("projectContext").isVisible()
+        click(chat)
+        click(dots)
+        click('move')
+        click('dest0')
+        assert not bridge.pid and bridge.cid==cid
+        QTest.keyClick(win,Qt.Key_K,Qt.ControlModifier)
+        wait(100)
+        item('sidebarSearch').setProperty('text','Spring migration')
+        wait(280)
+        click(dots)
+        click('deleteChat')
+        click('confirmRemoval')
+        QTest.keyClick(win,Qt.Key_K,Qt.ControlModifier)
+        wait(100)
+        assert not bridge.cid and not lib.rows('select id from chats where id=?',cid)
+        print("PASS · sidebar drag 224→492, collapse, resize, both menu sides, zoom, search and chat actions",flush=True)
+
     def check_workspace():
         # A non-native file picker can leave the offscreen window inactive.
         win.requestActivate()
@@ -338,6 +520,10 @@ def run(app,win,bridge,root):
     def check():
         try:
             print("platform",app.platformName(),"DPR",win.devicePixelRatio(),flush=True)
+            if os.environ.get("OPTIME_SIDEBAR_ONLY")=="1":
+                check_sidebar()
+                app.exit(0)
+                return
             if os.environ.get("OPTIME_WORKSPACE_ONLY")=="1":
                 bridge.lib.save(reasoning="high",model="Mock chat")
                 bridge.changed.emit(False)
@@ -899,6 +1085,7 @@ def run(app,win,bridge,root):
             print("PASS · report dropped into composer, exact UTF-8 and CRLF received by mock",
                   len(content.encode()),"bytes",flush=True)
             check_workspace()
+            check_sidebar()
             click("files")
             shot("library")
             click("chooseFile")

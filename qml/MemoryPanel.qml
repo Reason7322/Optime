@@ -3,6 +3,7 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 Sheet {
     id: page
+    objectName: "memoryDialog"
     panelWidth: 610
     property int scope: 0
     property var records: []

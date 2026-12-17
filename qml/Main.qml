@@ -105,7 +105,7 @@ ApplicationWindow {
         if (s.cid) offsets[s.cid]=follow ? undefined : timeline.bookmark()
         if (!api.act("open",{id:cid,pid:pid})) return
         box.input.text=drafts[key()] || ""
-        if (width<800) sidebar=false
+        if (rail.drawer) sidebar=false
         showingSources=false
         const saved=offsets[cid]
         follow=saved===undefined
@@ -155,11 +155,11 @@ ApplicationWindow {
         }
         editor.open()
     }
-    function context(d,item) {
+    readonly property Item sidebarTrigger: options.beside && options.visible ? options.trigger : null
+    function context(d,item,beside=false) {
         options.d=d
-        const point=item.mapToItem(win.contentItem,item.width,item.height)
-        options.x=Math.max(6,Math.min(width-options.width-8,point.x-options.width))
-        options.y=Math.max(6,Math.min(height-options.implicitHeight-8,point.y))
+        options.beside=beside
+        options.trigger=item
         options.open()
     }
     function notify(str) { toastLabel.text=str; toast.open(); timeout.restart() }
@@ -200,21 +200,25 @@ ApplicationWindow {
         id: rail
         z: 3
         height: parent.height
-        width: Math.min(312,Math.max(260,win.width*0.245))
         visible: win.sidebar
     }
     MouseArea {
-        anchors.fill: parent; visible: win.sidebar && win.width<800; z: 2
+        x: rail.width
+        width: parent.width-x
+        height: parent.height
+        visible: win.sidebar && rail.drawer
+        z: 2
         onClicked: win.sidebar=false
     }
     Item {
         id: main
-        x: win.sidebar && win.width>=800 ? rail.width : 0
+        objectName: "mainArea"
+        x: win.sidebar && !rail.drawer ? rail.width : 0
         width: parent.width-x; height: parent.height
         RowLayout {
             id: top
             anchors { top: parent.top; left: parent.left; right: parent.right; margins: win.t.gap*1.5 }
-            Btn { visible: !win.sidebar; text: "◫"; hint: "Show sidebar"; typeSize: 22*win.zoom; onClicked: win.sidebar=true }
+            Btn { objectName: "showSidebar"; visible: !win.sidebar; text: "◫"; hint: "Show sidebar"; typeSize: 22*win.zoom; onClicked: win.sidebar=true }
             Btn { visible: !win.sidebar; text: "✎"; hint: "New chat"; typeSize: 20*win.zoom; onClicked: win.openChat(0,0) }
             Btn {
                 objectName: "models"
@@ -406,38 +410,98 @@ ApplicationWindow {
     }
     Popup {
         id: options
+        objectName: "optionsMenu"
         property var d: ({})
+        property Item trigger
+        property bool beside: false
+        readonly property real gap: Math.round(6*win.zoom)
+        readonly property real margin: 8
+        readonly property point origin: {
+            if (!trigger) return Qt.point(0,0)
+            // mapToItem alone doesn't track movement of the enclosing layouts.
+            const layout=[win.width,win.height,rail.width,rail.scrollOffset,trigger.parent?.y,trigger.x,trigger.y]
+            return trigger.mapToItem(parent,0,0)
+        }
+        readonly property real rightEdge: origin.x+(trigger ? trigger.width : 0)
+        readonly property bool fitsRight: rightEdge+gap+width<=win.width-margin
+        readonly property real desiredX: beside ? (fitsRight ? rightEdge+gap : origin.x-gap-width) : rightEdge-width
+        readonly property real desiredY: origin.y+(beside || !trigger ? 0 : trigger.height)
+        x: Math.round(Math.max(margin,Math.min(win.width-margin-width,desiredX)))
+        y: Math.round(Math.max(margin,Math.min(win.height-margin-height,desiredY)))
         parent: Overlay.overlay
-        padding: win.t.gap
-        width: Math.min(win.width-16,Math.round(245*win.zoom))
+        padding: Math.round(4*win.zoom)
+        width: Math.min(win.width-2*margin,Math.ceil(Math.max(166*win.zoom,measure.advanceWidth+2*win.t.padding+2*padding)))
+        height: Math.min(win.height-2*margin,menuChoices.implicitHeight+2*padding)
         focus: true
-        background: Rectangle { radius: win.t.radius; color: win.t.menu; border.color: win.t.border; border.width: win.t.line }
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        onOpened: menuScroll.contentItem.contentY=0
+        onClosed: trigger=null
+        onTriggerChanged: if (!trigger && visible) close()
+        TextMetrics {
+            id: measure
+            font.family: win.t.font
+            font.pixelSize: win.t.size
+            text: "Export conversation"
+        }
+        background: Rectangle {
+            radius: win.t.radius
+            color: win.t.menu
+            border.color: win.t.border
+            border.width: win.t.line
+        }
         contentItem: ScrollView {
-            implicitHeight: Math.min(menuChoices.implicitHeight,win.height-2*options.padding-16)
-            contentWidth: availableWidth
+            id: menuScroll
             clip: true
+            contentWidth: availableWidth
+            contentHeight: menuChoices.implicitHeight
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
             Column {
                 id: menuChoices
-                width: parent.width
-                component Choice: Btn { width: parent.width; alignLeft: true; onClicked: options.close() }
+                width: menuScroll.availableWidth
+                component Choice: Btn {
+                    width: parent.width
+                    alignLeft: true
+                    verticalPadding: 0
+                    // Fit all eight actions before falling back to keyboard-aware scrolling.
+                    implicitHeight: Math.max(win.t.size+8*win.zoom,Math.min(34*win.zoom,
+                        Math.floor((win.height-2*options.margin-2*options.padding-3*options.gap)/8)))
+                    onClicked: options.close()
+                    onVisualFocusChanged: if (visualFocus) {
+                        const view=menuScroll.contentItem
+                        if (y<view.contentY) view.contentY=y
+                        else if (y+height>view.contentY+view.height) view.contentY=y+height-view.height
+                    }
+                }
+                component Separator: Item {
+                    width: parent.width
+                    height: options.gap*1.5
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: parent.width-2*options.gap
+                        height: win.t.line
+                        color: win.t.border
+                    }
+                }
                 Choice { visible: options.d.kind==="composer"; text: "Attach file"; objectName: "attach"; onClicked: attachmentPicker.open() }
                 Choice { visible: options.d.kind==="project"; text: "New chat here"; onClicked: win.openChat(0,options.d.id) }
+                Choice { visible: options.d.kind==="new"; text: "New project"; onClicked: win.editProject({}) }
+                Choice { objectName: "projectMenuSettings"; visible: options.d.kind==="project"; text: "Project settings"; onClicked: win.editProject(options.d) }
+                Choice { visible: options.d.kind==="project"; text: "Delete project"; ink: win.t.danger; onClicked: confirmDelete.open() }
+                Choice { visible: options.d.kind==="chat"; objectName: "renameChat"; text: "Rename"; onClicked: { renameField.text=options.d.title; renameDialog.open() } }
+                Choice { visible: options.d.kind==="chat"; objectName: "move"; text: "Move to project"; onClicked: moveDialog.open() }
+                Choice { visible: options.d.kind==="chat" && options.d.id===win.s.cid; objectName: "exportChat"; text: "Export conversation"; onClicked: files.choose("export") }
+                Choice { visible: options.d.kind==="chat"; objectName: "deleteChat"; text: "Delete chat"; ink: win.t.danger; onClicked: removal.ask(options.d,false) }
+                Separator {}
                 Choice {
                     objectName: "projectSources"
                     visible: options.d.kind==="project" || (options.d.kind==="chat" && !!options.d.project)
                     text: "Sources"
                     onClicked: if (win.openChat(0,options.d.kind==="project" ? options.d.id : options.d.project)) win.showingSources=true
                 }
-                Choice { objectName: "projectMenuSettings"; visible: options.d.kind==="project"; text: "Project settings"; onClicked: win.editProject(options.d) }
-                Choice { visible: options.d.kind==="chat"; text: "Rename"; onClicked: { renameField.text=options.d.title; renameDialog.open() } }
-                Choice { visible: options.d.kind==="chat"; objectName: "move"; text: "Move to project"; onClicked: moveDialog.open() }
-                Choice { visible: options.d.kind==="chat" && options.d.id===win.s.cid; text: "Export conversation"; onClicked: files.choose("export") }
-                Choice { visible: options.d.kind==="chat"; objectName: "deleteChat"; text: "Delete chat"; ink: win.t.danger; onClicked: removal.ask(options.d,false) }
-                Choice { visible: options.d.kind==="new"; text: "New project"; onClicked: win.editProject({}) }
-                Choice { text: "Current instructions"; onClicked: win.inspect("") }
-                Choice { text: "Memory"; onClicked: memoryPanel.open() }
-                Choice { visible: options.d.kind!=="project"; text: "App settings"; onClicked: prefs.open() }
-                Choice { visible: options.d.kind==="project"; text: "Delete project"; ink: win.t.danger; onClicked: confirmDelete.open() }
+                Choice { objectName: "menuInstructions"; text: "Current instructions"; onClicked: win.inspect("") }
+                Choice { objectName: "menuMemory"; text: "Memory"; onClicked: memoryPanel.open() }
+                Separator { visible: options.d.kind!=="project" }
+                Choice { objectName: "menuSettings"; visible: options.d.kind!=="project"; text: "App settings"; onClicked: prefs.open() }
             }
         }
     }
@@ -504,8 +568,8 @@ ApplicationWindow {
         ColumnLayout {
             width: parent.width
             Caption { text: "Rename chat" }
-            Field { id: renameField; Layout.fillWidth: true; placeholderText: "Title" }
-            Btn { text: "Save"; primary: true; onClicked: if (api.act("rename",{id:options.d.id,value:renameField.text})) renameDialog.close() }
+            Field { id: renameField; objectName: "renameField"; Layout.fillWidth: true; placeholderText: "Title" }
+            Btn { objectName: "saveRename"; text: "Save"; primary: true; onClicked: if (api.act("rename",{id:options.d.id,value:renameField.text})) renameDialog.close() }
         }
     }
     Sheet {
@@ -680,14 +744,14 @@ ApplicationWindow {
                     export:"Save this conversation as JSON including historical prompts."})[files.op]
             }
             RowLayout {
-                Field { id: path; Layout.fillWidth: true; placeholderText: "Absolute path" }
+                Field { id: path; objectName: "storagePath"; Layout.fillWidth: true; placeholderText: "Absolute path" }
                 Btn { objectName: "chooseFile"; text: "File…"; selected: true; onClicked: filePicker.open() }
                 Btn { text: "Folder…"; visible: files.op==="import"; selected: true; onClicked: folderPicker.open() }
             }
             RowLayout {
                 Btn { text: "Close"; onClicked: files.close() }
                 Btn {
-                    primary: true; text: win.s.importing ? "Importing…" : "Run "+files.op
+                    objectName: "storageRun"; primary: true; text: win.s.importing ? "Importing…" : "Run "+files.op
                     enabled: !!path.text && !win.s.importing
                     onClicked: if (api.act(files.op,{value:path.text})) files.close()
                 }

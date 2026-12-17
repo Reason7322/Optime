@@ -78,6 +78,11 @@ class Bridge(QObject):
         self.advertised = {}
         self.caps = {}
 
+    @Slot(result=QUrl)
+    def geometryFile(self):
+        # Keep window geometry out of conversation backups and isolated per profile.
+        return QUrl.fromLocalFile(str(self.lib.path.parent.absolute()/'geometry.ini'))
+
     @Slot(result='QVariantMap')
     def state(self):
         l = self.lib
