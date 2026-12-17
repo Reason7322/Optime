@@ -2,6 +2,7 @@ import gzip
 import json
 import os
 import sqlite3
+import threading
 import tempfile
 import unittest
 from pathlib import Path
@@ -85,6 +86,26 @@ class Storage(unittest.TestCase):
         self.assertEqual(refined[0]['title'], 'CS2 roster chats')
         self.assertEqual(l.search_conversations('zzz nothing'), [])
         self.assertEqual(l.search_conversations(''), [])
+
+    def test_conversation_search_is_thread_safe(self):
+        # Regression: retrieval runs inside the generate worker thread via
+        # Session.respond; the connection-owning main thread must not be needed.
+        l=self.lib
+        c,m,_=l.start(0,0,'CS2 roster discussion')
+        l.finish(m,'ok','','complete')
+        result={}
+        def run():
+            try:
+                result['rows']=l.search_conversations('CS2 roster')
+            except BaseException as exc:
+                result['error']=exc
+        worker=threading.Thread(target=run)
+        worker.start()
+        worker.join(10)
+        self.assertNotIn('error',result)
+        self.assertEqual(result['rows'][0]['id'],c)
+        # The connection-owning thread stays usable afterwards.
+        self.assertEqual(l.search_conversations('CS2 roster')[0]['id'],c)
 
     def test_branch(self):
         l = self.lib

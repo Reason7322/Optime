@@ -46,14 +46,17 @@ class Mock(BaseHTTPRequestHandler):
         tool=any(m.get('role')=='tool' for m in payload['messages'])
         forced=getattr(self.server,'force_tools',0)>0
         advertised={t.get('function',{}).get('name') for t in payload.get('tools',[])}
-        # Only the read_file fixture drives tool rounds; forced mode keeps
-        # advertising calls until the budget test exhausts them.
-        if 'read_file' in advertised and (forced or not tool):
+        # Forced mode replays search_conversations: the real threaded retrieval
+        # path through Session.respond on the generate worker. Normal mode
+        # drives the read_file fixture round.
+        name='search_conversations' if forced else 'read_file'
+        if name in advertised and (forced or not tool):
             if forced:
                 self.server.force_tools-=1
             # One structured round: advertise a call, then hand control back.
             call=dict(index=0,id='call_fixture',type='function',
-                      function=dict(name='read_file',arguments=json.dumps(dict(path=str(self.server.fixture)))))
+                      function=dict(name=name,arguments=json.dumps(
+                          dict(query='cs2 roster') if forced else dict(path=str(self.server.fixture)))))
             self.send_response(200)
             self.send_header("Content-Type","text/event-stream")
             self.end_headers()
@@ -376,6 +379,9 @@ def run(app,win,bridge,root):
             assert 'tools' not in final_req
             assert any(m['role']=='user' and 'final answer' in str(m.get('content','')) for m in final_req['messages'])
             assert any('repeat blocked' in entry for entry in bridge.toollog)
+            # The forced rounds ran search_conversations through the generate
+            # worker thread; a shared main-thread connection would fail here.
+            assert any(entry.startswith('search_conversations') for entry in bridge.toollog)
             print("PASS · tool budget exhausted, graceful final no-tools round completed",flush=True)
             click("files")
             shot("library")

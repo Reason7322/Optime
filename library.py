@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sqlite3
+import threading
 import time
 from pathlib import Path
 
@@ -74,6 +75,7 @@ class Library(ArchiveWriter):
             self.memory=memory.Memory(self)
             self.run("pragma journal_mode=WAL")
             self.run("pragma synchronous=FULL")
+            self.local=threading.local()
             with self.db:
                 self.run("update messages set status='interrupted' where status='streaming'")
         except Exception:
@@ -99,6 +101,21 @@ class Library(ArchiveWriter):
 
     def rows(self, sql, *args):
         return [dict(r) for r in self.run(sql, args)]
+
+    def reader(self):
+        """Per-thread read connection for retrieval work on worker threads.
+
+        The main connection is owned by the Qt thread; Session.respond runs
+        search_conversations inside the generate worker. WAL allows the extra
+        reader alongside the single writer; check_same_thread stays enabled."""
+        conn = getattr(self.local, 'conn', None)
+        if conn is None:
+            conn = sqlite3.connect(self.path, timeout=2)
+            conn.row_factory = sqlite3.Row
+            conn.execute("pragma trusted_schema=off")
+            conn.execute("pragma foreign_keys=on")
+            self.local.conn = conn
+        return conn
 
     def settings(self):
         values = {k: json.loads(v) for k, v in self.run("select * from settings")}
@@ -172,10 +189,10 @@ class Library(ArchiveWriter):
         if not terms:
             return []
         best={}
-        for row in self.rows("""select m.chat,m.body,c.title,c.project,c.activity,p.name as pname
-                                from messages m join chats c on c.id=m.chat
-                                left join projects p on p.id=c.project
-                                where m.role!='system'"""):
+        for row in self.reader().execute("""select m.chat,m.body,c.title,c.project,c.activity,p.name as pname
+                                            from messages m join chats c on c.id=m.chat
+                                            left join projects p on p.id=c.project
+                                            where m.role!='system'"""):
             low=row['body'].lower()
             hits=sum(low.count(t) for t in terms)
             if not hits:
