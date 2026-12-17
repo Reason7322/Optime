@@ -4,8 +4,7 @@ import sys
 from pathlib import Path
 os.umask(0o077)
 os.environ['QT_QUICK_CONTROLS_STYLE']='Basic'
-os.environ.pop('QT_QPA_PLATFORMTHEME', None)
-from PySide6.QtCore import QUrl, QStandardPaths
+from PySide6.QtCore import QUrl, QStandardPaths, QCoreApplication, Qt
 from PySide6.QtQuick import QQuickWindow  # register concrete QML window binding
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtWidgets import QApplication, QMessageBox
@@ -13,11 +12,25 @@ from library import Library
 from bridge import Bridge
 
 
+def configure_picker():
+    """Let the desktop choose the portal provider (KDE on the target host)."""
+    platform = os.environ.get('QT_QPA_PLATFORM', '').split(';', 1)[0].split(':', 1)[0]
+    # Keep controls on Basic. Qt's portal plugin negotiates FileChooser support
+    # and version, and Qt Quick Dialogs supplies the non-native implementation.
+    if (platform in ('offscreen', 'minimal') or not os.environ.get('DBUS_SESSION_BUS_ADDRESS')
+            or os.environ.get('LLMUI_PICKER') == 'qt'):
+        os.environ.pop('QT_QPA_PLATFORMTHEME', None)
+        QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_DontUseNativeDialogs)
+    else:
+        os.environ['QT_QPA_PLATFORMTHEME'] = 'xdgdesktopportal'
+
+
 def main():
     parser = argparse.ArgumentParser(prog="LlmUi", description='LlmUi · local chat')
     parser.add_argument('--library',type=Path)
     parser.add_argument('--smoke',type=Path,help='Run isolated UI checks using a fresh test directory')
     args=parser.parse_args()
+    configure_picker()
     app=QApplication([sys.argv[0]])
     app.setApplicationName("LlmUi")
     app.setDesktopFileName("LlmUi")

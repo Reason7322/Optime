@@ -36,7 +36,7 @@ for module in Qt/labs/folderlistmodel QtQuick/Dialogs/quickimpl/qml QML QtCore Q
     mkdir -p "$usr/qml/$module"
     rsync -rltp --exclude='*/' --exclude='*.qmltypes' "$qt/qml/$module/" "$usr/qml/$module/"
 done
-for plugin in platforms/libq{wayland,xcb,offscreen} imageformats/libq{jpeg,svg} \
+for plugin in platformthemes/libqxdgdesktopportal platforms/libq{wayland,xcb,offscreen} imageformats/libq{jpeg,svg} \
     platforminputcontexts/lib{compose,ibus}platforminputcontextplugin \
     wayland-graphics-integration-client/libqt-plugin-wayland-egl \
     wayland-shell-integration/libxdg-shell wayland-decoration-client/libbradient \
@@ -54,7 +54,7 @@ while read -r dep; do
     esac
     cp -L "$dep" "$lib/"
 done <"$work/libs"
-cp attachments.py metrics.py memory.py models.py runtime.py main.py appearance.py library.py bridge.py client.py archive.py smoke.py "$usr/app/"
+cp workspace.py contextfiles.py toolflow.py attachments.py metrics.py memory.py models.py runtime.py main.py appearance.py library.py bridge.py client.py archive.py smoke.py "$usr/app/"
 rsync -rltp --exclude=__pycache__ qml "$usr/app/"
 mkdir -p dist
 out=$work/LlmUi-x86_64.AppImage
