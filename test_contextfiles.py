@@ -34,6 +34,7 @@ class ContextFileTests(unittest.TestCase):
         ctx = ContextFiles(self.profile, home=self.home)
         self.assertEqual(ctx.error, "")
         roots = {r["path"]: r["write"] for r in ctx.data["roots"]}
+        self.assertEqual(roots['/'], False)
         self.assertEqual(roots[str(self.qwen)], False)
         self.assertEqual(roots[str(self.qwen / "memory")], True)
         self.assertEqual(roots[str(self.home / "Projects/Chats")], False)
@@ -49,6 +50,9 @@ class ContextFileTests(unittest.TestCase):
             ctx.validate(dict(roots=[], instructions=[dict(path=str(self.qwen / "notes.txt.bak"), identity=True)]))
         with self.assertRaises(ValueError):
             ctx.validate(dict(roots=[dict(path=str(self.home), write=False)], instructions=[]))
+        ctx.validate(dict(roots=[dict(path='/', write=False)], instructions=[]))
+        with self.assertRaises(ValueError):
+            ctx.validate(dict(roots=[dict(path='/', write=True)], instructions=[]))
 
     def test_save_load_startup_and_repair(self):
         identity = self.qwen / "identity.md"

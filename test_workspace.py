@@ -67,6 +67,15 @@ class WorkspaceTests(unittest.TestCase):
             self.call('list_directory','relative/path')
         self.assertEqual(len(Workspace(self.roots[:1]).tools()),3)
 
+    def test_global_read_only_root(self):
+        ws = Workspace([dict(path='/', write=False)], denied=[self.revisions])
+        (self.root/'global.txt').write_text('Read-only global document')
+        self.assertEqual(ws.read(self.root/'global.txt'), 'Read-only global document')
+        with self.assertRaises(ValueError):
+            ws.execute('write_file', dict(path=str(self.root/'new.md'), text='No'))
+        with self.assertRaises(ValueError):
+            ws.read(self.root/'.private.txt')
+
     def test_denied_subtree(self):
         self.ws = Workspace(self.roots,denied=[self.notes])
         self.assertEqual(self.call('list_directory',self.root)['entries'],[])

@@ -39,7 +39,7 @@ def _path(raw):
             or len(raw)>4096 or not raw.isprintable() or '..' in raw.split('/')):
         raise ValueError('Expected absolute path without traversal')
     path = Path(raw)
-    if len(path.parts)<2 or path.parts[1] in ('dev','proc','sys'):
+    if (path != Path('/') and len(path.parts)<2) or (len(path.parts)>1 and path.parts[1] in ('dev','proc','sys')):
         raise ValueError('System path unavailable')
     return path
 

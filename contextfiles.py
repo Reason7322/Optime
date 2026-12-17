@@ -54,7 +54,7 @@ class ContextFiles:
         self.archive=self.home/'Projects/Chats'
         self.error=''
         self.data=dict(roots=[dict(path=str(p),write=p==self.notes)
-                             for p in (self.qwen,self.notes,self.archive)],
+                             for p in (Path('/'),self.qwen,self.notes,self.archive)],
                        instructions=[dict(path=str(self.qwen/'identity.md'),identity=True)])
         if self.config.exists() or self.config.is_symlink():
             try:
@@ -80,9 +80,10 @@ class ContextFiles:
                     raise ValueError(f"Duplicate path: {path}")
                 seen.add(path)
                 if key=='roots':
-                    if (path==Path('/') or path==self.home or self.profile.is_relative_to(path)
-                            or path.is_relative_to(self.profile)
-                            or path.parts[1] in ('proc','dev','sys','etc','run','boot')):
+                    if (not (path==Path('/') and not row[flag]) and
+                            (path==Path('/') or path==self.home or self.profile.is_relative_to(path)
+                             or path.is_relative_to(self.profile) or
+                             (len(path.parts)>1 and path.parts[1] in ('proc','dev','sys','etc','run','boot')))):
                         raise ValueError(f"Choose a dedicated data directory: {path}")
                     if row[flag] and (self.archive.is_relative_to(path) or path.is_relative_to(self.archive)):
                         raise ValueError("The Chats archive is always read-only")
