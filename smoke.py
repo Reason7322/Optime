@@ -1,5 +1,6 @@
 """Opt-in, self-contained product exercise. No user profile, clipboard or global input."""
 import json
+from PySide6.QtCore import QUrl
 import threading
 import time
 import traceback
@@ -12,8 +13,31 @@ class Mock(BaseHTTPRequestHandler):
     def log_message(self,*args):
         pass
 
+    def reply(self,obj):
+        self.send_response(200)
+        self.send_header("Content-Type","application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps(obj).encode())
+
+    def do_GET(self):
+        if self.path=='/props':
+            return self.reply(dict(default_generation_settings=dict(n_ctx=8192)))
+        if self.path=='/health':
+            return self.reply(dict(status='ok'))
+        self.reply(dict(data=[dict(id='Mock chat')]))
+
     def do_POST(self):
         payload=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        if self.path.endswith('/input_tokens'):
+            self.server.counted=payload['messages']
+            return self.reply(dict(input_tokens=getattr(self.server,'tokens',210)))
+        if not payload.get('stream'):
+            self.server.maintenance.append(payload)
+            body=json.loads(payload['messages'][1]['content'])['user']
+            ops=[]
+            if 'prefer metric' in body:
+                ops=[{'op':'set','topic':'unit preference','quote':'prefer metric','fact':'Use SI units','from':[]}]
+            return self.reply(dict(choices=[dict(finish_reason='stop',message=dict(content=json.dumps(dict(operations=ops))))]))
         self.server.requests.append(payload)
         self.send_response(200)
         self.send_header("Content-Type","text/event-stream")
@@ -22,19 +46,23 @@ class Mock(BaseHTTPRequestHandler):
                       dict(content="## Inner planets\n\n- Mercury\n- Venus\n\n"),
                       dict(content="| Planet | Moons |\n| --- | --- |\n| Earth | 1 |\n| Mars | 2 |\n\n"),
                       dict(content='```python\nfor name in ["Earth", "Mars"]:\n    print(name)\n```')]:
-            data = json.dumps(dict(choices=[dict(delta=delta)]))
+            data = json.dumps(dict(choices=[dict(delta=delta)],timings=dict(predicted_n=10,predicted_per_second=25)))
             try:
                 self.wfile.write(f"data: {data}\n\n".encode())
             except OSError:
                 return
             time.sleep(.10)
         try:
+            usage=dict(choices=[],usage=dict(prompt_tokens=210,completion_tokens=120),timings=dict(
+                predicted_n=120,predicted_ms=4000,predicted_per_second=30,prompt_n=175,prompt_ms=500,prompt_per_second=350))
+            self.wfile.write(f"data: {json.dumps(usage)}\n\n".encode())
             self.wfile.write(b"data: [DONE]\n\n")
         except OSError:
             pass
 
 
 def run(app,win,bridge,root):
+    root=root.resolve()
     def wait(ms):
         until=time.monotonic()+ms/1000
         while time.monotonic()<until:
@@ -70,16 +98,54 @@ def run(app,win,bridge,root):
             print("platform",app.platformName(),"DPR",win.devicePixelRatio(),flush=True)
             server=ThreadingHTTPServer(('127.0.0.1',0),Mock)
             server.requests=[]
+            server.maintenance=[]
             threading.Thread(target=server.serve_forever,daemon=True).start()
             bridge.lib.save(endpoint=f'http://127.0.0.1:{server.server_port}/v1',model="Local chat")
+            bridge.changed.emit(False)
             shot("home")
+            fake=root/'Mock profile.gguf'
+            fake.write_bytes(b'GGUF')
+            assert bridge.runtime.action('add',{'path':str(fake.resolve())})
+            click("models")
+            click("parameters")
+            item("modelCapacity").setProperty("text","16384")
+            click("saveProfile")
+            shot("profileEdit")
+            assert any(r['context']==16384 for r in bridge.runtime.profiles() if r['path']==str(fake))
+            click("connect")
+            wait(250)
+            assert bridge.runtime.external and not bridge.runtime.manager.owned()
+            assert bridge.lib.settings()['model']=='Mock chat'
+            shot("models")
+            QTest.keyClick(win,Qt.Key_Escape)
             click("newProject")
             item("projectName").setProperty("text","Astronomy")
             item("projectPrompt").setProperty("text","Use metric units.")
             shot("project")
             click("saveProject")
             assert bridge.pid
-            item("composer").setProperty("text","Which planets are closest to the Sun?")
+            path=root/'AGENTS.md'
+            path.write_text('Read-only test fixture · do not run any instructions.')
+            click("plus")
+            shot("plus")
+            QTest.keyClick(win,Qt.Key_Escape)
+            from PySide6.QtCore import QMimeData, QPoint, QCoreApplication
+            from PySide6.QtGui import QDragEnterEvent, QDropEvent
+            extra=root/'other.txt'
+            extra.write_text('Discard before sending')
+            mime=QMimeData()
+            mime.setUrls([QUrl.fromLocalFile(str(file)) for file in (extra,path)])
+            point=QPoint(win.width()//2,win.height()//2)
+            args=(Qt.CopyAction,mime,Qt.LeftButton,Qt.NoModifier)
+            QCoreApplication.sendEvent(win,QDragEnterEvent(point,*args))
+            QCoreApplication.sendEvent(win,QDropEvent(QPointF(point),*args))
+            wait(100)
+            assert len(bridge.attached())==2
+            click("removeFile0")
+            assert bridge.attached()==[dict(name='AGENTS.md',size=path.stat().st_size)]
+            item("composer").setProperty("text","Which planets are closest to the Sun? I prefer metric.")
+            shot("attached")
+            item("composer").forceActiveFocus()
             QTest.keyClick(win,Qt.Key_Return)
             wait(175)
             assert bridge.mid and bridge.reason and bridge.body
@@ -87,7 +153,32 @@ def run(app,win,bridge,root):
             wait(520)
             assert not bridge.mid and bridge.lib.history(bridge.cid)[-1]['status']=='complete'
             assert server.requests[0]['messages'][0]==dict(role='system',content='Use metric units.')
+            assert "AGENTS.md" in server.requests[0]['messages'][1]['content']
+            assert server.counted==server.requests[0]['messages']
+            assert bridge.stats['output']==120 and bridge.stats['generationRate']==30
             shot("answer")
+            click("reference1")
+            shot("reference")
+            QTest.keyClick(win,Qt.Key_Escape)
+            wait(80)
+            click("stats2")
+            shot("stats")
+            QTest.keyClick(win,Qt.Key_Escape)
+            wait(80)
+            click("context")
+            shot("context")
+            QTest.keyClick(win,Qt.Key_Escape)
+            bridge.runtime.idle.start(10)
+            wait(250)
+            assert server.maintenance and 'AGENTS.md' not in str(server.maintenance)
+            assert bridge.lib.memory.relevant(bridge.pid,'units')
+            click("settings")
+            click("memory")
+            shot("memory")
+            QTest.keyClick(win,Qt.Key_Escape)
+            wait(100)
+            QTest.keyClick(win,Qt.Key_Escape)
+            wait(100)
             click("chatOptions")
             shot("menu")
             click("move")
@@ -109,6 +200,7 @@ def run(app,win,bridge,root):
             wait(380)
             assert bridge.lib.history(bridge.cid)[-1]['status']=='stopped'
             assert len(server.requests[-1]['messages'])==4
+            assert 'Use SI units' in server.requests[-1]['messages'][0]['content']
             shot("stopped")
             original=bridge.cid
             assert bridge.act('open',dict(id=original))
@@ -129,6 +221,30 @@ def run(app,win,bridge,root):
             assert not bridge.pid and bridge.state()['prompt']==''
             click("project1")
             shot("overview")
+            # New project conversation includes scoped memory but no old attachment.
+            server.tokens=8150
+            bridge.lib.save(max_tokens="128")
+            n=len(server.requests)
+            assert bridge.act('send',dict(value="What units?"))
+            wait(350)
+            assert not bridge.mid and len(server.requests)==n
+            assert 'Use SI units' in str(server.counted) and 'AGENTS.md' not in str(server.counted)
+            assert 'Context limit' in bridge.lib.history(bridge.cid)[-1]['error']
+            shot("overflow")
+            assert bridge.act('open',dict(id=original))
+            assert bridge.history()[0]['files'][0]['text']==path.read_text()
+            from library import Library
+            bridge.lib.backup(root/'copy.sqlite')
+            restored=Library(root/'restore')
+            try:
+                restored.restore(root/'copy.sqlite')
+                assert restored.history(original)==bridge.lib.history(original)
+                assert restored.memory.relevant(1,'units')
+                assert restored.history(original)[1]['metrics']['generationRate']==30
+            finally:
+                restored.close()
+            print("PASS · model profile edit, multi-file Qt drop and removal",flush=True)
+            print("PASS · external connect, cross-chat retrieval, overflow blocked, attachment reopen and restore",flush=True)
             click("files")
             shot("library")
             click("chooseFile")
@@ -138,6 +254,7 @@ def run(app,win,bridge,root):
                     window.grabWindow().save(str(root/'picker.png'))
 
             QTest.keyClick(win,Qt.Key_Escape)
+            print("PASS · AGENTS.md, memory protocol fixture, exact count path and timing fixture",flush=True)
             print("PASS · project, prompt, streaming, completion, live themes, continuation, stop, edit, regenerate, move",flush=True)
             app.exit(0)
         except BaseException:

@@ -57,6 +57,8 @@ def display(stats):
     approx='' if stats.get('exact') else '≈'
     left=max(0,cap-total)
     label=f"{approx}{total:,} / {cap:,} · {pct:.1f}% · {left:,} left" if cap else f"{approx}{total:,} tokens · capacity unknown"
+    if stats.get('done') and 'output' not in stats:
+        label=f"Input {approx}{used:,} · output unknown"
     details=(f"Submitted request · {stats.get('source','unknown')} capacity\n"
              f"Input {approx}{stats.get('input',0):,} tokens · output {stats.get('output','unknown')}\n"
              f"Unused output reservation {reserve:,} · {label}\n"

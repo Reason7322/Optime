@@ -32,6 +32,7 @@ def main():
     bridge=Bridge(lib,directory/'themes')
     engine=QQmlApplicationEngine()
     engine.rootContext().setContextProperty('api',bridge)
+    engine.rootContext().setContextProperty('control',bridge.runtime)
     engine.load(QUrl.fromLocalFile(str(Path(__file__).resolve().parent/'qml/Main.qml')))
     if not engine.rootObjects():
         lib.close()
@@ -41,6 +42,7 @@ def main():
         run(app,engine.rootObjects()[0],bridge,args.smoke)
     result=app.exec()
     bridge.cancel.set()
+    bridge.runtime.shutdown()
     del engine
     lib.close()
     return result

@@ -1,3 +1,6 @@
+import attachments
+import metrics
+from runtime import Runtime
 import threading
 import time
 from PySide6.QtCore import QObject, Signal, Slot, QUrl
@@ -9,6 +12,9 @@ import client
 
 class Bridge(QObject):
     changed = Signal(bool)
+    measurement = Signal(object)
+    contextChanged = Signal(dict)
+    filesChanged = Signal(list)
     notice = Signal(str)
     progress = Signal(str,str)
     discovered = Signal(str,list)
@@ -18,6 +24,10 @@ class Bridge(QObject):
     def __init__(self, library, theme_dir):
         super().__init__()
         self.lib = library
+        self.runtime=Runtime(self)
+        self.stats={}
+        self.files={}
+        self.measurement.connect(self.measure)
         self.theme_dir = theme_dir
         self.palettes,self.errors = appearance.themes(theme_dir)
         self.cid = self.pid = self.mid = 0
@@ -80,12 +90,52 @@ class Bridge(QObject):
     def render(self,body,palette):
         return appearance.blocks(body,palette)
 
+    def draft_key(self):
+        return ('chat',self.cid) if self.cid else ('project',self.pid)
+
+    @Slot(result='QVariantList')
+    def attached(self):
+        return [dict(name=f['name'],size=f['size']) for f in self.files.get(self.draft_key(),[])]
+
+    @Slot('QVariantList',result=bool)
+    def attach(self,urls):
+        try:
+            if self.cid and self.lib.one('select source from chats where id=?',self.cid)[0]:
+                raise ValueError("Imported chats are read-only")
+            key=self.draft_key()
+            paths=[self.localPath(QUrl(url)) for url in urls]
+            self.files[key]=attachments.read_files(paths,self.files.get(key,[]))
+            self.filesChanged.emit(self.attached())
+            cap=self.stats.get('capacity') or int(self.lib.settings()['capacity'] or 0)
+            if cap:
+                file_estimate=sum(f['size']//3+20 for f in self.files[key])
+                remaining=cap-self.stats.get('input',0)-self.stats.get('output',0)
+                if file_estimate>=remaining:
+                    self.notice.emit("Attachments may exceed remaining context · checked again on send")
+            return True
+        except Exception as exc:
+            self.notice.emit(f"Attachment rejected · {exc}")
+            return False
+
+    @Slot(object)
+    def measure(self,stats):
+        before=metrics.display(self.stats)['warning']
+        self.stats=stats
+        info=metrics.display(stats)
+        self.contextChanged.emit(dict(info,stats=stats))
+        if self.mid and info['warning']>before:
+            self.notice.emit("Context warning · "+info['label']+" · click context to compact")
+
     @Slot(str,'QVariantMap',result=bool)
     def act(self,op,a):
         try:
             l = self.lib
             item = int(a.get('id',0))
             value = a.get('value','')
+            if op=='remove':
+                self.files[self.draft_key()].pop(item)
+                self.filesChanged.emit(self.attached())
+                return True
             if op=='copy':
                 QGuiApplication.clipboard().setText(value)
                 self.notice.emit("Copied")
@@ -115,6 +165,15 @@ class Bridge(QObject):
                     raise ValueError("Temperature must be 0–2")
                 if a['max_tokens'] and not 1<=int(a['max_tokens'])<=10000000:
                     raise ValueError("Enter a positive token limit")
+                if 'warnings' in a:
+                    cuts=[int(x) for x in a['warnings'].split(',')]
+                    if len(cuts)!=3 or cuts!=sorted(set(cuts)) or min(cuts)<1 or max(cuts)>100:
+                        raise ValueError("Use three increasing warning percentages")
+                if a.get('capacity') and not 1<=int(a['capacity'])<=10000000:
+                    raise ValueError("Invalid manual capacity")
+                if a['endpoint']!=l.settings()['endpoint'] or a['model']!=l.settings()['model']:
+                    self.runtime.pause()
+                    self.runtime.enabled=False
                 l.save(**a)
             elif op=='search':
                 self.query=value
@@ -130,6 +189,14 @@ class Bridge(QObject):
                 self.pid = (l.one("select project from chats where id=?",item)[0] or 0) if item else int(a.get('pid',0))
                 self.cid = item
                 self.limit = 60
+                last=l.run("select metrics from extras join messages on messages.id=extras.mid where chat=? and role='assistant' order by mid desc limit 1",(item,)).fetchone()
+                import json
+                self.measure(json.loads(last[0]) if last else {})
+                self.filesChanged.emit(self.attached())
+            elif op=='compact':
+                l.compact(self.cid,value)
+                self.measure({})
+                self.notice.emit("Summary saved · original messages retained")
             elif op=='project':
                 pid = l.project(item,a['name'],value)
                 if not item:
@@ -143,11 +210,19 @@ class Bridge(QObject):
             elif op=='send':
                 cfg = l.settings()
                 client.validate(cfg['endpoint'])
-                self.cid,self.mid,payload = l.start(self.cid,self.pid,value,item)
+                if self.runtime.working:
+                    raise ValueError("Wait for model management to finish")
+                self.runtime.pause()
+                key=self.draft_key()
+                self.cid,self.mid,payload = l.start(self.cid,self.pid,value,item,[] if item else self.files.get(key,[]))
+                if not item:
+                    self.files.pop(key,None)
+                self.filesChanged.emit(self.attached())
+                self.measure({})
                 self.body=self.reason=''
                 self.progress.emit('','')
                 self.cancel=threading.Event()
-                threading.Thread(target=self.generate,args=(cfg['endpoint'],payload,self.cancel),daemon=True).start()
+                threading.Thread(target=self.generate,args=(cfg,payload,self.cancel),daemon=True).start()
             elif op=='export':
                 l.export(self.cid,value)
                 self.notice.emit("Conversation exported")
@@ -195,11 +270,27 @@ class Bridge(QObject):
         except Exception as exc:
             self.notice.emit(str(exc))
 
-    def generate(self,url,payload,cancel):
+    def generate(self,cfg,payload,cancel):
+        url=cfg['endpoint']
         answer=reason=error=''
         last=0
+        meter=None
         try:
-            for text,thought in client.stream(url,payload,cancel):
+            stats=metrics.preflight(url,payload,cfg,cancel)
+            self.measurement.emit(stats.copy())
+            if stats['capacity'] and stats['input']+stats['reserve']>=stats['capacity']:
+                raise ValueError("Context limit reached · "+metrics.display(stats)['label']+
+                                 ". Compact history, reduce output reservation or edit files. No completion requested.")
+            payload['stream_options']={'include_usage':True}
+            if stats['source']=='server':
+                payload['timings_per_token']=True
+            meter=metrics.Meter(stats)
+            def observe(chunk):
+                meter.observe(chunk)
+                if time.monotonic()-meter.tick>.25:
+                    self.measurement.emit(stats.copy())
+                    meter.tick=time.monotonic()
+            for text,thought in client.stream(url,payload,cancel,observe):
                 answer+=text
                 reason+=thought
                 now=time.monotonic()
@@ -209,6 +300,8 @@ class Bridge(QObject):
                     last=now
         except Exception as exc:
             error=str(exc) or 'Connection failed'
+        if meter:
+            self.measurement.emit(meter.finish().copy())
         self.received.emit(answer,reason,error or 'DONE')
 
     @Slot(str,str,str)
@@ -226,11 +319,15 @@ class Bridge(QObject):
 
     def persist(self,status,error):
         try:
-            self.lib.finish(self.mid,self.body,self.reason,status,error)
+            self.lib.finish(self.mid,self.body,self.reason,status,error,self.stats)
             self.saved=time.monotonic()
             self.pending=None
             if status!='streaming':
                 self.mid=0
+                if status=='complete':
+                    self.runtime.enabled=True
+                self.runtime.schedule()
+                self.runtime.changed.emit()
                 self.changed.emit(True)
         except Exception as exc:
             self.pending=(status,error)

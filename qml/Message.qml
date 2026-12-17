@@ -30,8 +30,20 @@ Column {
         font.family: win.t.font
         font.pixelSize: win.t.size-1
     }
+    Repeater {
+        model: message.m.files || []
+        Btn {
+            required property var modelData
+            anchors.right: parent.right
+            width: Math.min(implicitWidth,message.width)
+            objectName: "reference"+message.m.id
+            text: "▤  "+modelData.name+" · "+win.formattedSize(modelData.size)
+            selected: true
+            onClicked: win.readText(modelData.name,modelData.text)
+        }
+    }
     Rectangle {
-        visible: message.user || message.live
+        visible: (message.user && !!message.body) || message.live
         anchors.right: parent.right
         width: message.user ? Math.min(parent.width*0.84,plain.implicitWidth+win.t.padding*2.6) : parent.width
         height: plain.contentHeight+win.t.padding*1.7
@@ -108,6 +120,16 @@ Column {
         elide: Text.ElideNone
         color: win.t.danger
         text: "Incomplete · "+message.m.status+"  "+(message.m.error || "")
+    }
+    Btn {
+        property var stats: message.live ? win.usage.stats : message.m.metrics
+        visible: !message.user && !!stats && !!stats.input
+        objectName: "stats"+message.m.id
+        text: stats ? win.speed(stats) : ""
+        typeSize: win.t.size-2
+        ink: win.t.muted
+        hint: "Generation and prompt performance"
+        onClicked: win.statistics(stats)
     }
     Row {
         x: message.user ? parent.width-width : 0

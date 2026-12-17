@@ -1,6 +1,5 @@
 """Explicit one-child llama.cpp lifecycle. Never signal a discovered process."""
 import fcntl
-import json
 import os
 import socket
 import subprocess
@@ -28,6 +27,8 @@ def validate(cfg):
     if not p.is_absolute() or p.suffix.lower()!='.gguf' or p.is_symlink() or not p.is_file():
         raise ValueError("Choose an existing GGUF file")
     for k,lo,hi in [('context',512,1048576),('port',1024,65535),('threads',1,128),('moe',0,256),('gpu',0,999)]:
+        if type(cfg[k]) is float and cfg[k].is_integer():
+            cfg[k]=int(cfg[k])
         if type(cfg[k]) is not int or not lo<=cfg[k]<=hi:
             raise ValueError(f"{k} must be {lo}–{hi}")
     return cfg
@@ -95,6 +96,9 @@ class Manager:
         with self.guard:
             if self.owned():
                 raise ValueError("Unload the owned model first")
+            if self.lock:
+                self.lock.close()
+                self.lock=None
             args=command(cfg)
             if not os.access(SERVER,os.X_OK):
                 raise ValueError(f"Missing llama-server at {SERVER}")
@@ -105,10 +109,15 @@ class Manager:
                     raise ValueError("Another llama-server is active. Connect instead.")
                 available(cfg)
                 with socket.socket() as test:
+                    test.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
                     test.bind(('127.0.0.1',cfg['port']))
+                    test.listen(1)
                 # Do not let the AppImage's bundled libraries override the Vulkan build.
                 env={k:v for k,v in os.environ.items() if not k.startswith(('LD_','LLAMA_ARG_','PYTHON','QT_','QML'))}
-                with (self.folder/'llama.log').open('wb') as log:
+                if self.stop.is_set():
+                    raise ValueError("Loading cancelled")
+                logfd=os.open(self.folder/'llama.log',os.O_WRONLY|os.O_CREAT|os.O_TRUNC|os.O_NOFOLLOW,0o600)
+                with os.fdopen(logfd,'wb') as log:
                     self.child=subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=log,
                         stderr=subprocess.STDOUT,env=env,start_new_session=True)
                 self.lock=lock

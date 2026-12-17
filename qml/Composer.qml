@@ -8,14 +8,35 @@ Rectangle {
     color: win.t.surface
     border.color: input.activeFocus ? win.t.disabled : win.t.border
     border.width: win.t.line
-    height: Math.max(56,Math.min(input.contentHeight+win.t.padding*2,156))
+    property int fileHeight: win.attachedFiles.length ? 44 : 0
+    height: fileHeight+Math.max(56,Math.min(input.contentHeight+win.t.padding*2,156))
+    ListView {
+        id: chips
+        x: win.t.padding; y: win.t.gap
+        width: parent.width-2*x; height: composer.fileHeight
+        orientation: ListView.Horizontal
+        clip: true
+        model: win.attachedFiles
+        spacing: win.t.gap
+        ScrollBar.horizontal: ScrollBar {}
+        delegate: Btn {
+            required property var modelData
+            required property int index
+            objectName: "removeFile"+index
+            text: modelData.name+" · "+win.formattedSize(modelData.size)+"  ×"
+            hint: "Remove "+modelData.name
+            selected: true
+            onClicked: api.act("remove",{id:index})
+        }
+    }
     RowLayout {
+        anchors.topMargin: composer.fileHeight+win.t.gap
         anchors.fill: parent
         anchors.margins: win.t.gap
         spacing: win.t.gap
         Btn {
-            text: "＋"; typeSize: 20; hint: "Chat options"
-            onClicked: win.context(win.s.cid ? Object.assign({kind:"chat"},win.s.chat) : {kind:"new"},this)
+            objectName: "plus"; text: "＋"; typeSize: 20; hint: "Chat options"
+            onClicked: win.context({kind:"composer"},this)
         }
         ScrollView {
             Layout.fillWidth: true
@@ -39,7 +60,7 @@ Rectangle {
                 Keys.onPressed: event => {
                     if ((event.key===Qt.Key_Return || event.key===Qt.Key_Enter) && !(event.modifiers & Qt.ShiftModifier) && !input.inputMethodComposing) {
                         event.accepted=true
-                        if (!win.s.busy && text.trim()) win.send(text,0)
+                        if (!win.s.busy && (text.trim() || win.attachedFiles.length)) win.send(text,0)
                     }
                 }
             }
@@ -59,7 +80,7 @@ Rectangle {
             hint: win.s.retry ? "Retry save" : win.s.busy ? "Stop generating" : "Send"
             primary: true
             rounding: height/2
-            enabled: win.s.busy || !!input.text.trim()
+            enabled: win.s.busy || !!input.text.trim() || !!win.attachedFiles.length
             onClicked: win.s.retry ? api.act("retry",{}) : win.s.busy ? api.act("stop",{}) : win.send(input.text,0)
         }
     }

@@ -178,6 +178,7 @@ class Features(unittest.TestCase):
             manager.unload()
             popen.assert_not_called()
             other.return_value=False
+            manager.stop.clear()
             with patch('models.available'):
                 manager.start(cfg)
                 child=popen.return_value
@@ -188,3 +189,78 @@ class Features(unittest.TestCase):
                 manager.unload()
                 child.terminate.assert_called_once()
                 self.assertFalse(manager.owned())
+
+    def test_spawn_fixture(self):
+        # A tiny HTTP fixture replaces both executable and argv. Never invoke llama.cpp.
+        import socket
+        import sys
+        manager=models.Manager(self.root)
+        self.addCleanup(manager.unload)
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1',0))
+            port=sock.getsockname()[1]
+        cfg=dict(port=port)
+        args=[sys.executable,'-B','-c',
+              f"from smoke import Mock,ThreadingHTTPServer; ThreadingHTTPServer(('127.0.0.1',{port}),Mock).serve_forever()"]
+        with (patch('models.SERVER',Path(sys.executable)),patch('models.command',return_value=args),
+              patch('models.other_server',return_value=False),patch('models.available')):
+            manager.start(cfg)
+            child=manager.child
+            self.assertEqual(manager.ready(),(f'http://127.0.0.1:{port}/v1','Mock chat'))
+            self.assertTrue(manager.owned())
+            other=models.Manager(self.root)
+            with self.assertRaises(BlockingIOError):
+                other.start(cfg)
+            other.unload()
+            self.assertTrue(manager.owned())
+            manager.unload()
+            self.assertIsNotNone(child.poll())
+            manager.stop.clear()
+            args[3]='raise SystemExit(2)'
+            manager.start(cfg)
+            with self.assertRaisesRegex(ValueError,'exited'):
+                manager.ready()
+
+    def test_live_and_fallback(self):
+        meter=metrics.Meter(dict(capacity=1000,input=740,exact=False))
+        self.assertEqual(metrics.display(meter.stats)['warning'],0)
+        for n,want in [(10,1),(160,2),(210,3)]:
+            meter.observe(dict(usage=dict(completion_tokens=n)))
+            self.assertEqual(metrics.display(meter.stats)['warning'],want)
+        result=meter.finish()
+        self.assertNotIn('generationRate',result)
+        self.assertIn('wallRate',result)
+        self.assertIn('≈',metrics.display(result)['label'])
+
+    def test_profile_defaults(self):
+        for file,port,capacity,moe in [(models.SWIFT,8082,393216,23),(models.ORIGINAL,8081,225280,25)]:
+            cfg=models.profile(file)
+            with patch('models.validate'):
+                cmd=models.command(cfg)
+            for key,expected in [('--port',port),('-c',capacity),('--n-cpu-moe',moe),('-np',1),('-t',6)]:
+                self.assertEqual(cmd[cmd.index(key)+1],str(expected))
+            self.assertEqual(cmd[0],str(models.SERVER))
+
+    def test_deferred_and_stale(self):
+        self.turn('My OS is Fedora')
+        self.l.close()
+        self.l=library.Library(self.root)
+        job=self.l.memory.job()
+        self.assertEqual(job['body'],'My OS is Fedora')
+        self.l.memory.manual(0,'os','Fedora 45','protect')
+        with self.assertRaisesRegex(ValueError,'changed'):
+            self.l.memory.apply(job,'{"operations":[]}')
+        self.assertEqual(self.l.memory.rows(0)[0]['fact'],'Fedora 45')
+
+    def test_instruction_privacy_and_atomicity(self):
+        p=self.l.project(0,'Sensitive','Do not remember this conversation')
+        self.turn('My editor is nano',p)
+        self.turn('[private] My cat is named Sam')
+        self.assertIsNone(self.l.memory.job())
+        self.turn('I prefer hiking')
+        job=self.l.memory.job()
+        operation={'op':'set','topic':'hobby','fact':'Hiking','quote':'prefer hiking','from':[]}
+        with self.assertRaises(ValueError):
+            self.l.memory.apply(job,json.dumps(dict(operations=[operation,dict(op='run')])))
+        self.assertEqual(self.l.memory.rows(0),[])
+        self.assertEqual(self.l.memory.revision(0),0)

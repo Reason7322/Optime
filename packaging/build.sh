@@ -54,7 +54,7 @@ while read -r dep; do
     esac
     cp -L "$dep" "$lib/"
 done <"$work/libs"
-cp main.py appearance.py library.py bridge.py client.py archive.py smoke.py "$usr/app/"
+cp attachments.py metrics.py memory.py models.py runtime.py main.py appearance.py library.py bridge.py client.py archive.py smoke.py "$usr/app/"
 rsync -rltp --exclude=__pycache__ qml "$usr/app/"
 mkdir -p dist
 out=$work/LlmUi-x86_64.AppImage

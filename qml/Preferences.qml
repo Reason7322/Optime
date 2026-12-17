@@ -10,6 +10,8 @@ Sheet {
         temperature.text=win.s.cfg.temperature
         tokens.text=win.s.cfg.max_tokens
         instructions.text=win.s.cfg.prompt
+        warnings.text=win.s.cfg.warnings
+        capacity.text=win.s.cfg.capacity
         choices=[]
     }
     Connections {
@@ -25,6 +27,10 @@ Sheet {
             width: parent.width
             spacing: win.t.gap*1.4
             Caption { text: "Settings"; font.pixelSize: win.t.size+6; font.bold: true }
+            RowLayout {
+                Btn { objectName: "memory"; text: "Memory"; selected: true; onClicked: win.memories.open() }
+                Btn { text: "Local models"; selected: true; onClicked: {panel.close();win.modelsPage.open()} }
+            }
             Caption { text: "Appearance   ·   applied immediately"; color: win.t.muted }
             Flow {
                 Layout.fillWidth: true
@@ -56,6 +62,11 @@ Sheet {
                 Field { id: temperature; Layout.fillWidth: true; placeholderText: "Temperature (0–2)" }
                 Field { id: tokens; Layout.fillWidth: true; placeholderText: "Max output tokens" }
             }
+            Caption { text: "Context · fallback capacity and warning percentages"; Layout.fillWidth: true; color: win.t.muted }
+            RowLayout {
+                Field { id: capacity; Layout.fillWidth: true; placeholderText: "Auto-detect" }
+                Field { id: warnings; Layout.fillWidth: true; placeholderText: "75,90,95" }
+            }
             Caption { text: "Default instructions outside projects"; Layout.fillWidth: true }
             Area { id: instructions; Layout.fillWidth: true; Layout.preferredHeight: 105; placeholder: "System prompt" }
             RowLayout {
@@ -64,7 +75,7 @@ Sheet {
                 Btn {
                     text: "Save"; primary: true
                     onClicked: if (api.act("settings",{endpoint:endpoint.text.trim(),model:modelName.text.trim(),
-                        temperature:temperature.text.trim(),max_tokens:tokens.text.trim(),prompt:instructions.text})) panel.close()
+                        capacity:capacity.text.trim(),warnings:warnings.text.trim(),temperature:temperature.text.trim(),max_tokens:tokens.text.trim(),prompt:instructions.text})) panel.close()
                 }
             }
         }

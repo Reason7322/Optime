@@ -10,6 +10,33 @@ ApplicationWindow {
     title: s.cid ? s.chat.title+" · LlmUi" : "LlmUi"
     property var s: api.state()
     property var t: s.palette
+    property var runtimeState: control.info()
+    property var usage: ({label:"Context",details:"Send a message to measure the effective request.",stats:{},warning:0})
+    property var attachedFiles: api.attached()
+    property alias memories: memoryPanel
+    property alias modelsPage: modelsPanel
+    Connections {
+        target: control
+        function onChanged() { win.runtimeState=control.info() }
+    }
+    function readText(title,text) {
+        editor.mid=0; editor.mode=title; content.text=text; editor.open()
+    }
+    function formattedSize(size) { return size<1024 ? size+" B" : (size/1024).toFixed(1)+" KiB" }
+    function speed(m) {
+        return m.generationRate ? m.generationRate.toFixed(1)+" tok/s" :
+            m.wallRate ? "≈"+m.wallRate.toFixed(1)+" tok/s overall" : m.output ? m.output+" tokens" : "Timing unavailable"
+    }
+    function statistics(m) {
+        const sec=ms=>ms ? (ms/1000).toFixed(2)+" s" : "unavailable"
+        const rate=n=>n ? n.toFixed(2)+" tok/s" : "unavailable"
+        readText("Response statistics",
+            "Output · "+(m.output || "unknown")+" tokens\nGeneration · "+sec(m.generationMs)+" · "+rate(m.generationRate)+
+            "\nEnd to end · "+sec(m.elapsedMs)+(m.wallRate ? " · estimated overall "+rate(m.wallRate) : "")+
+            "\n\nPrompt · "+(m.exact ? "" : "≈")+(m.input || "unknown")+" tokens"+
+            "\nPrompt processing · "+(m.promptCount || "unknown")+" evaluated · "+sec(m.promptMs)+" · "+rate(m.promptRate)+
+            "\nCapacity · "+(m.capacity || "unknown")+" ("+m.source+")")
+    }
     property alias preferences: prefs
     property alias storage: files
     property bool sidebar: width>=800
@@ -78,7 +105,7 @@ ApplicationWindow {
         editor.mid=0; editor.mode="Instructions used"
         if (text) {
             const req=JSON.parse(text)
-            content.text=req.model+" · "+req.endpoint+"\n\n"+(req.prompt || "(No system prompt)")
+            content.text=req.model+" · "+req.endpoint+"\n\n"+(req.prompt || "(No system prompt)")+(req.summary ? "\n\nSummary through message "+req.summary.through+"\n"+req.summary.summary : "")
         } else {
             editor.mode="Current instructions"
             content.text=(s.pid ? s.project.name : "Default")+"\n\n"+(s.prompt || "(No system prompt)")
@@ -103,6 +130,8 @@ ApplicationWindow {
             if (win.follow) Qt.callLater(win.bottom)
             else Qt.callLater(function(){timeline.contentY=timeline.originY+y;timeline.returnToBounds()})
         }
+        function onFilesChanged(files) { win.attachedFiles=files; if (files.length) box.input.forceActiveFocus() }
+        function onContextChanged(data) { win.usage=data }
         function onProgress(body,reason) { win.answer=body; win.thought=reason }
         function onNotice(message) { win.notify(message) }
     }
@@ -135,7 +164,17 @@ ApplicationWindow {
             Btn {
                 text: win.s.cfg.model+"  ⌄"
                 Layout.maximumWidth: main.width*0.32
-                hint: "Model settings"; onClicked: prefs.open()
+                objectName: "models"; hint: "Local models"; onClicked: modelsPanel.open()
+            }
+            Btn {
+                objectName: "context"
+                text: win.usage.label
+                Layout.maximumWidth: main.width*0.43
+                typeSize: win.t.size-2
+                ink: win.usage.warning>=2 ? win.t.danger : win.usage.warning ? win.t.accent : win.t.muted
+                selected: !!win.usage.warning
+                hint: win.usage.label+" · Context window"
+                onClicked: contextPanel.open()
             }
             Item { Layout.fillWidth: true }
             Btn {
@@ -265,6 +304,21 @@ ApplicationWindow {
         }
     }
     Preferences { id: prefs }
+    MemoryPanel { id: memoryPanel }
+    ModelsPanel { id: modelsPanel }
+    ContextPanel { id: contextPanel }
+    FileDialog {
+        id: attachmentPicker
+        options: FileDialog.DontUseNativeDialog
+        fileMode: FileDialog.OpenFiles
+        onAccepted: api.attach(selectedFiles)
+    }
+    DropArea {
+        anchors.fill: parent
+        onDropped: drop => {
+            if (drop.hasUrls && api.attach(drop.urls)) drop.acceptProposedAction()
+        }
+    }
     Popup {
         id: options
         property var d: ({})
@@ -276,6 +330,7 @@ ApplicationWindow {
         Column {
             width: parent.width
             component Choice: Btn { width: parent.width; alignLeft: true; onClicked: options.close() }
+            Choice { visible: options.d.kind==="composer"; text: "Attach file"; objectName: "attach"; onClicked: attachmentPicker.open() }
             Choice { visible: options.d.kind==="project"; text: "New chat here"; onClicked: win.openChat(0,options.d.id) }
             Choice { visible: options.d.kind==="project"; text: "Project settings"; onClicked: win.editProject(options.d) }
             Choice { visible: options.d.kind==="chat"; text: "Rename"; onClicked: { renameField.text=options.d.title; renameDialog.open() } }
@@ -283,6 +338,7 @@ ApplicationWindow {
             Choice { visible: options.d.kind==="chat" && options.d.id===win.s.cid; text: "Export conversation"; onClicked: files.choose("export") }
             Choice { visible: options.d.kind==="new"; text: "New project"; onClicked: win.editProject({}) }
             Choice { text: "Current instructions"; onClicked: win.inspect("") }
+            Choice { text: "Memory"; onClicked: memoryPanel.open() }
             Choice { text: "Settings"; onClicked: prefs.open() }
             Choice { visible: options.d.kind==="project"; text: "Delete project"; ink: win.t.danger; onClicked: confirmDelete.open() }
         }
