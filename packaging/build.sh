@@ -59,7 +59,8 @@ rsync -rltp --exclude=__pycache__ qml "$usr/app/"
 cp -r fonts "$usr/app/"
 mkdir -p "$usr/share/licenses/ibm-plex"
 cp fonts/LICENSE-IBMPlex-Sans.txt fonts/LICENSE-IBMPlex-Mono.txt fonts/README.md "$usr/share/licenses/ibm-plex/"
-mkdir -p dist
+destination=${OPTIME_DIST:-dist}
+mkdir -p "$destination"
 out=$work/Optime-x86_64.AppImage
 head -c 944632 "$tool" >"$work/runtime"
 nice -n 10 "$bin/mksquashfs" "$dir" "$out" -noappend -all-root -no-progress \
@@ -67,4 +68,4 @@ nice -n 10 "$bin/mksquashfs" "$dir" "$out" -noappend -all-root -no-progress \
 dd if="$work/runtime" of="$out" conv=notrunc status=none
 chmod 755 "$out"
 sha256sum "$out"
-mv "$out" dist/
+mv "$out" "$destination/"

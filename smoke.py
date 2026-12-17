@@ -196,9 +196,136 @@ def run(app,win,bridge,root):
             assert not bridge.runtime.manager.owned() and bridge.runtime.status=='Stopped'
             print("PASS · Load → healthy owned HTTP fixture → Unload, real /proc scan",flush=True)
 
+    def check_workspace():
+        # A non-native file picker can leave the offscreen window inactive.
+        win.requestActivate()
+        wait(150)
+        assert win.isActive()
+        lib=bridge.lib
+        old=win.size()
+        win.resize(2048,1152)
+        wait(150)
+        assert bridge.act('theme',dict(value='Dark'))
+        click("newProject")
+        item("projectName").setProperty("text","Night sky")
+        item("projectDescription").setProperty("text","Plan observing sessions and keep field notes for our astronomy club.")
+        item("projectPrompt").setProperty("text","Use local time in Warsaw and metric units. Include a short checklist for each observing session.")
+        click("saveProject")
+        pid=bridge.pid
+        for name in ('Telescope inventory.md','Winter observing plan.md'):
+            source=root/name
+            source.write_text('Field notes for the next observing session.')
+            lib.add_sources(pid,[source])
+        for i,(title,reply) in enumerate([
+                ("Planning a dark sky trip","The best viewing window begins after moonset."),
+                ("Comparing telescope mounts","An equatorial mount tracks the sky along one axis."),
+                ("Photographing the Moon","Start with a short exposure to preserve crater detail."),
+                ("Finding the Andromeda Galaxy","Look for the Great Square of Pegasus, then follow the chain of stars."),
+                ("Geminids field notes","We recorded 26 meteors in the first hour."),
+                ("What can we see this weekend?","Start with Jupiter at dusk, then look for the Pleiades.")]):
+            cid,mid,_=lib.start(0,pid,title)
+            lib.finish(mid,reply,'','complete')
+            with lib.db:
+                lib.run('update chats set activity=? where id=?',(int(time.time())-(5-i)//2*86400+i,cid))
+        bridge.changed.emit(False)
+        wait(160)
+        assert item("projectHome").property("wide") and item("projectContext").isVisible()
+        assert len(bridge.state()['sources'])==2
+        shot("workspace")
+        click("recent0")
+        assert bridge.cid==cid and bridge.pid==pid
+        click("project"+str(pid))
+        target=item("recent1")
+        QTest.mouseMove(win,target.mapToScene(QPointF(30,20)).toPoint())
+        wait(100)
+        assert target.property("hovered") and item("projectHome").property("lastChat")==cid
+        shot("workspace-hover")
+        click("recentMenu1")
+        assert item("deleteChat").isVisible()
+        QTest.keyClick(win,Qt.Key_Escape)
+        wait(120)
+        click("settings")
+        for category in ("appearance","models","memory","instructions","advanced"):
+            click(category+"Btn")
+            content=item("categoryContent")
+            assert content.property("contentHeight")<=content.height()+1,category
+            assert item(category+"Btn").property('selected')
+            shot("preferences-"+category)
+        for key,value in dict(temperature='0.4',tokens='2048',capacity='8192',warnings='60,80,95').items():
+            item(key).setProperty("text",value)
+        click("instructionsBtn")
+        item("defaultInstructions").setProperty("text","Answer briefly.")
+        click("advancedBtn")
+        click("saveSettings")
+        assert not item("preferences").property("visible")
+        assert lib.prompt(0)=="Answer briefly." and lib.prompt(pid).startswith("Use local")
+        click("settings")
+        click("instructionsBtn")
+        assert item("defaultInstructions").property("text")=="Answer briefly."
+        click("advancedBtn")
+        assert item("temperature").property("text")=="0.4"
+        assert lib.settings()['max_tokens']=='2048' and lib.settings()['warnings']=='60,80,95'
+        assert lib.settings()['capacity']=='8192' and lib.settings()['reasoning']=='high'
+        win.resize(680,540)
+        win.setProperty("sidebar",False)
+        wait(150)
+        assert item("categoryPicker").isVisible()
+        shot("preferences-small")
+        win.setProperty("zoom",1.5)
+        wait(180)
+        assert item("categoryContent").property("contentHeight")>item("categoryContent").height()
+        item("capacity").forceActiveFocus()
+        wait(80)
+        QTest.keyClick(win,Qt.Key_Tab)
+        assert item("warnings").hasActiveFocus()
+        wait(120)
+        point=item("warnings").mapToScene(QPointF(0,item("warnings").height()))
+        assert 0<point.y()<win.height(),point
+        shot("preferences-zoom")
+        win.resize(480,470)
+        win.setProperty("zoom",2.0)
+        wait(180)
+        picker=item("categoryPicker")
+        picker.forceActiveFocus()
+        QTest.keyClick(win,Qt.Key_Up)
+        wait(150)
+        assert item("defaultInstructions").isVisible()
+        QTest.keyClick(win,Qt.Key_Down)
+        wait(150)
+        assert item("workspace").isVisible()
+        shot("preferences-min")
+        QTest.keyClick(win,Qt.Key_Escape)
+        win.setProperty("zoom",1.0)
+        win.resize(640,760)
+        wait(180)
+        assert item("chatsTab").isVisible() and not item("projectContext").isVisible()
+        shot("workspace-narrow")
+        click("sourcesTab")
+        assert item("projectContext").isVisible() and not item("composer").isVisible()
+        shot("workspace-context")
+        click("chatsTab")
+        assert item("composer").isVisible()
+        win.resize(480,470)
+        win.setProperty("zoom",2.0)
+        wait(150)
+        item("projectFeed").setProperty("contentY",item("composer").mapToScene(QPointF(0,0)).y()-220)
+        wait(140)
+        shot("workspace-min")
+        win.setProperty("zoom",1.0)
+        win.resize(old)
+        win.setProperty("sidebar",True)
+        wait(200)
+        print("PASS · wide and narrow workspace, hover, menus, five categories without scrolling, zoom, saved fields",flush=True)
+
     def check():
         try:
             print("platform",app.platformName(),"DPR",win.devicePixelRatio(),flush=True)
+            if os.environ.get("OPTIME_WORKSPACE_ONLY")=="1":
+                bridge.lib.save(reasoning="high",model="Mock chat")
+                bridge.changed.emit(False)
+                check_workspace()
+                app.exit(0)
+                return
             server=ThreadingHTTPServer(('127.0.0.1',0),Mock)
             server.requests=[]
             server.maintenance=[]
@@ -239,6 +366,7 @@ def run(app,win,bridge,root):
             click("settings")
             wait(120)
             assert not item("modelMenu").property("visible")
+            click("modelsBtn")
             click("localModels")
             wait(150)
             click("parameters")
@@ -284,8 +412,8 @@ def run(app,win,bridge,root):
             assert not item("workspace").isVisible()
             QTest.keyClick(win,Qt.Key_Escape)
             wait(150)
-            assert item("chatsTab").isVisible() and item("sourcesTab").isVisible()
-            click("sourcesTab")
+            assert item("projectContext").isVisible() or item("sourcesTab").isVisible()
+            if item("sourcesTab").isVisible(): click("sourcesTab")
             doc=root/'Orbit notes.md'
             doc.write_text("Planets · sample orbit 47")
             assert bridge.addSources(bridge.pid,[QUrl.fromLocalFile(str(doc))])
@@ -309,7 +437,7 @@ def run(app,win,bridge,root):
             shot("inspect-source")
             QTest.keyClick(win,Qt.Key_Escape)
             wait(100)
-            click("chatsTab")
+            if item("chatsTab").isVisible(): click("chatsTab")
             corners("send-disabled","submit")
             click("projectSettings")
             assert item("projectDialog").property("visible") and not item("preferences").property("visible")
@@ -343,7 +471,7 @@ def run(app,win,bridge,root):
             QTest.mouseMove(win,send.mapToScene(QPointF(12,12)).toPoint())
             wait(80)
             corners("send-hovered","submit")
-            print("PASS · Settings and Send corners, collapsed Advanced, filesystem access and project settings",flush=True)
+            print("PASS · Settings and Send corners, category navigation, filesystem access and project settings",flush=True)
             # Capture every live-activity transition for later assertions.
             activityPhases=[]
             bridge.activity.connect(lambda phase,detail: activityPhases.append((phase,detail)))
@@ -385,6 +513,7 @@ def run(app,win,bridge,root):
             assert server.maintenance and 'AGENTS.md' not in str(server.maintenance)
             assert bridge.lib.memory.relevant(bridge.pid,'units')
             click("settings")
+            click("memoryBtn")
             click("memory")
             shot("memory")
             QTest.keyClick(win,Qt.Key_Escape)
@@ -445,7 +574,7 @@ def run(app,win,bridge,root):
             click("removeSource1")
             click("confirmRemoval")
             assert not bridge.state()['sources']
-            click("chatsTab")
+            if item("chatsTab").isVisible(): click("chatsTab")
             # New project conversation includes scoped memory but no old attachment.
             server.tokens=8150
             bridge.lib.save(max_tokens="128")
@@ -575,7 +704,7 @@ def run(app,win,bridge,root):
             assert not bridge.cid and not bridge.history()
             print("PASS · hover enter/leave, page up, latest, cancel and confirm deletion",flush=True)
             click("project1")
-            click("sourcesTab")
+            if item("sourcesTab").isVisible(): click("sourcesTab")
             click("addSources")
             wait(400)
             assert item("sourcePicker").property("visible")
@@ -633,7 +762,7 @@ def run(app,win,bridge,root):
             click("newProject")
             item("projectName").setProperty("text","Reading")
             click("saveProject")
-            click("sourcesTab")
+            if item("sourcesTab").isVisible(): click("sourcesTab")
             fixture=root/'counterstrike2.md'
             raw=('# Synthetic document 🌍\r\n'+'sample text '*800+'middle').encode()
             raw=raw.ljust(18067,b'x')+b'END!'
@@ -645,7 +774,7 @@ def run(app,win,bridge,root):
                 wait(25)
             assert not bridge.importing and len(bridge.state()['sources'])==1
             fixture.unlink()
-            click("chatsTab")
+            if item("chatsTab").isVisible(): click("chatsTab")
             assert not bridge.cid
             server.bytes_per_token=3
             bridge.lib.save(max_tokens="1024")
@@ -672,6 +801,7 @@ def run(app,win,bridge,root):
             print("PASS · ordinary composer, 1 completion, no tools, exact synthetic bytes",
                   coverage,"input",server.last_input,"reserved",sent['max_tokens'],flush=True)
             shot("chat-read")
+            check_workspace()
             click("files")
             shot("library")
             click("chooseFile")

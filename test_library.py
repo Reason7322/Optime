@@ -1,3 +1,4 @@
+from contextlib import closing
 import gzip
 import json
 import os
@@ -22,6 +23,24 @@ class Storage(unittest.TestCase):
         lib = Library(self.root/sub)
         self.addCleanup(lib.close)
         return lib
+
+    def test_project_description(self):
+        pid = self.lib.project(0, 'Sky', 'Use SI', 'Observing plan')
+        self.lib.project(pid, 'Stars', 'Metric')
+        self.assertEqual(self.lib.prompt(pid), 'Metric')
+        self.assertEqual(self.lib.projects()[0]['description'], 'Observing plan')
+        self.lib.project(pid, 'Stars', 'Metric', 'Winter sky')
+        path = self.root/'copy.db'
+        self.lib.backup(path)
+        restored = self.open('restored')
+        restored.restore(path)
+        self.assertEqual(restored.projects(), self.lib.projects())
+        restored.change('delete', pid)
+        self.assertFalse(restored.rows('select * from project_descriptions'))
+        with closing(sqlite3.connect(path)) as old:
+            old.execute('drop table project_descriptions')
+        restored.restore(path)
+        self.assertEqual(restored.projects()[0]['description'], '')
 
     def test_prompts(self):
         l = self.lib

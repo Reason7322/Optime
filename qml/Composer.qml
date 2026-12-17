@@ -50,7 +50,7 @@ Rectangle {
                 font.family: win.t.font
                 font.pixelSize: win.t.size
                 verticalAlignment: TextEdit.AlignVCenter
-                placeholderText: win.s.pid && !win.s.cid ? "New chat in "+win.s.project.name : "Ask anything"
+                placeholderText: win.s.pid && !win.s.cid ? (composer.width<320*win.zoom ? "New chat" : "New chat in "+win.s.project.name) : "Ask anything"
                 placeholderTextColor: win.t.muted
                 Accessible.name: "Message"
                 textFormat: TextEdit.PlainText
@@ -67,7 +67,7 @@ Rectangle {
         }
         Btn {
             Layout.maximumWidth: Math.min(160,composer.width*0.26)
-            visible: composer.width>370
+            visible: composer.width>370*(win.s.pid && !win.s.cid ? win.zoom : 1)
             objectName: "modelButton"
             text: win.s.cfg.name+(win.effortLabel() ? " · "+win.effortLabel() : "")+"  ⌄"
             ink: win.t.muted

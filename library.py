@@ -76,6 +76,10 @@ class Library(ArchiveWriter):
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 project INTEGER NOT NULL REFERENCES projects ON DELETE CASCADE,
                 name TEXT NOT NULL, size INTEGER NOT NULL, body TEXT NOT NULL)""")
+            # Optional metadata keeps the original projects schema restorable.
+            self.run("""CREATE TABLE IF NOT EXISTS project_descriptions(
+                project INTEGER PRIMARY KEY REFERENCES projects ON DELETE CASCADE,
+                description TEXT NOT NULL)""")
             self.db.executescript(documents.SCHEMA)
             if self.one("pragma user_version")[0]<3:
                 with self.db:
@@ -133,16 +137,20 @@ class Library(ArchiveWriter):
                                 [(k, json.dumps(v)) for k, v in values.items() if k in DEFAULTS])
 
     def projects(self):
-        return self.rows("select * from projects order by id desc")
+        return self.rows("""select p.*, coalesce(d.description,'') as description from projects p
+            left join project_descriptions d on d.project=p.id order by p.id desc""")
 
-    def project(self, pid, name, prompt):
+    def project(self, pid, name, prompt, description=None):
         if not name.strip():
             raise ValueError("Enter a project name")
         with self.db:
             if pid:
                 self.run("update projects set name=?,prompt=? where id=?", (name.strip(), prompt, pid))
-                return pid
-            return self.run("insert into projects(name,prompt) values(?,?)", (name.strip(), prompt)).lastrowid
+            else:
+                pid = self.run("insert into projects(name,prompt) values(?,?)", (name.strip(), prompt)).lastrowid
+            if description is not None:
+                self.run("insert or replace into project_descriptions values(?,?)", (pid, description.strip()))
+            return pid
 
     def change(self, action, item, value=None):
         with self.db:
@@ -443,6 +451,8 @@ class Library(ArchiveWriter):
                         tables+=('sources',)
                         if version==3:
                             tables+=documents.TABLES
+                if src.execute("select 1 from sqlite_master where type='table' and name='project_descriptions'").fetchone():
+                    tables+=('project_descriptions',)
                 for table in tables:
                     if src.execute("select sql from sqlite_master where name=?", (table,)).fetchone() != (
                             self.one("select sql from sqlite_master where name=?", table)[0],):

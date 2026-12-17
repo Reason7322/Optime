@@ -108,6 +108,7 @@ class Bridge(QObject):
         count = l.one("select count(*) from messages where chat=?",self.cid)[0] if self.cid else 0
         overview = l.overview(self.pid,self.counts.get(self.pid,10)+1) if self.pid and not self.cid else []
         return dict(cfg=dict(cfg,name=models.display(cfg['model'])), palette=self.palettes[cfg['theme']],
+                    themeSamples={k:[v['surface'],v['text'],v['accent']] for k,v in self.palettes.items()},
                     themes=list(self.palettes),glass=bool(self.glass) and cfg['theme']=='LiquidGlass',
                     glassAvailable=bool(self.glass),
                     directory=str(self.theme_dir), library=str(l.path.parent), themeErrors='\n'.join(self.errors),
@@ -404,7 +405,7 @@ class Bridge(QObject):
                 self.measure({})
                 self.notice.emit("Summary saved · original messages retained")
             elif op=='project':
-                pid = l.project(item,a['name'],value)
+                pid = l.project(item,a['name'],value,a.get('description'))
                 if not item:
                     self.pid,self.cid = pid,0
             elif op in ('delete','move','rename'):

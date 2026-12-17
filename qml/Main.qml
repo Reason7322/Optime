@@ -131,6 +131,7 @@ ApplicationWindow {
     function editProject(p) {
         projectDialog.pid=p.id || 0
         projectName.text=p.name || ""
+        projectDescription.text=p.description || ""
         projectPrompt.text=p.prompt || ""
         projectDialog.open()
         projectName.forceActiveFocus()
@@ -223,6 +224,7 @@ ApplicationWindow {
             }
             Btn {
                 objectName: "context"
+                visible: main.width>510*win.zoom || !home.visible
                 text: win.usage.label
                 Layout.maximumWidth: main.width*0.43
                 typeSize: win.t.size-2*win.zoom
@@ -233,13 +235,13 @@ ApplicationWindow {
             }
             Item { Layout.fillWidth: true }
             Btn {
-                visible: !!win.s.pid
+                visible: !!win.s.pid && !!win.s.cid
                 Layout.maximumWidth: main.width*0.3
                 text: win.s.project.name || ""
                 ink: win.t.muted
                 onClicked: win.openChat(0,win.s.pid)
             }
-            Btn { text: "ⓘ"; typeSize: 18*win.zoom; hint: "Current instructions"; onClicked: win.inspect("") }
+            Btn { visible: !home.visible || main.width>360*win.zoom; text: "ⓘ"; typeSize: 18*win.zoom; hint: "Current instructions"; onClicked: win.inspect("") }
             Btn {
                 objectName: "chatOptions"; text: "•••"; hint: "Options"; typeSize: 12*win.zoom
                 onClicked: win.context(win.s.cid ? Object.assign({kind:"chat"},win.s.chat) :
@@ -247,38 +249,34 @@ ApplicationWindow {
             }
         }
         Caption {
-            id: heading
-            visible: !win.s.cid
+            visible: !win.s.cid && !win.s.pid
             anchors.horizontalCenter: parent.horizontalCenter
             width: win.columnWidth
-            y: win.s.pid ? top.y+top.height+win.t.padding : box.y-height-win.t.padding*2
-            horizontalAlignment: win.s.pid ? Text.AlignLeft : Text.AlignHCenter
-            text: win.s.pid ? "▱  "+win.s.project.name : "Where should we begin?"
+            y: box.y-height-win.t.padding*2
+            horizontalAlignment: Text.AlignHCenter
+            text: "Where should we begin?"
             font.pixelSize: win.t.size+12*win.zoom
             font.weight: Font.Medium
         }
-        RowLayout {
-            id: projectTabs
+        ProjectHome {
+            id: home
             visible: !!win.s.pid && !win.s.cid
-            width: win.columnWidth
+            width: Math.min(1310*win.zoom,main.width-4*win.t.padding)
             anchors.horizontalCenter: parent.horizontalCenter
-            y: heading.y+heading.height+win.t.gap
-            Btn { objectName: "chatsTab"; text: "Chats"; selected: !win.showingSources; onClicked: win.showingSources=false }
-            Btn { objectName: "sourcesTab"; text: "Sources"; selected: win.showingSources; onClicked: win.showingSources=true }
-            Item { Layout.fillWidth: true }
-            Btn {
-                objectName: "projectSettings"
-                text: win.columnWidth>400*win.zoom ? "⚙ Project settings" : "⚙"
-                hint: "Project settings"
-                onClicked: win.editProject(win.s.project)
-            }
+            y: top.y+top.height+win.t.padding
+            height: main.height-y-win.t.padding
+            composerSlot.height: box.height
+            onAddFiles: { sourcePicker.pid=win.s.pid; sourcePicker.open() }
+            onViewFile: source => preview.showDocument(source)
+            onRemoveFile: source => removal.ask(source,true)
         }
         Composer {
             id: box
-            visible: !win.s.chat.source && !win.showingSources
-            width: win.columnWidth
+            parent: home.visible ? home.composerSlot : main
+            visible: !win.s.chat.source
+            width: home.visible ? parent.width : win.columnWidth
             anchors.horizontalCenter: parent.horizontalCenter
-            y: win.s.cid ? main.height-height-36 : win.s.pid ? projectTabs.y+projectTabs.height+win.t.padding : main.height/2-height/2
+            y: home.visible ? 0 : win.s.cid ? main.height-height-36 : main.height/2-height/2
         }
         Caption {
             visible: !!win.s.cid
@@ -290,84 +288,6 @@ ApplicationWindow {
             font.pixelSize: win.t.size-3*win.zoom
             color: win.t.muted
             text: win.s.chat.source ? "Read-only import  ·  "+win.s.chat.source : "Local models can make mistakes. Check important information."
-        }
-        ColumnLayout {
-            visible: !!win.s.pid && !win.s.cid
-            y: box.y+(box.visible ? box.height+win.t.padding : 0)
-            width: win.columnWidth
-            height: parent.height-y-win.t.padding
-            anchors.horizontalCenter: parent.horizontalCenter
-            RowLayout {
-                visible: win.showingSources
-                Layout.fillWidth: true
-                Caption {
-                    text: win.s.adding ? win.documentStatus : win.s.sources.length ? "Reference files for this project" : "Add text or Markdown to use in chats."
-                    color: win.t.muted; Layout.fillWidth: true; wrapMode: Text.Wrap
-                }
-                Btn {
-                    objectName: "addSources"; text: win.s.adding ? "Cancel" : "Add sources"; primary: true
-                    onClicked: {
-                        if (win.s.adding) api.act("stop",{})
-                        else { sourcePicker.pid=win.s.pid; sourcePicker.open() }
-                    }
-                }
-            }
-            ListView {
-                id: documents
-                visible: win.showingSources
-                Layout.fillWidth: true; Layout.fillHeight: true; clip: true
-                model: win.s.sources
-                ScrollBar.vertical: ScrollBar {}
-                delegate: RowLayout {
-                    required property var modelData
-                    width: documents.width
-                    Btn {
-                        objectName: "source"+modelData.id
-                        text: modelData.name; alignLeft: true; Layout.fillWidth: true
-                        onClicked: preview.showDocument(modelData)
-                    }
-                    Caption { text: win.formattedSize(modelData.size); color: win.t.muted }
-                    Btn {
-                        objectName: "removeSource"+modelData.id
-                        text: "Remove"; ink: win.t.muted
-                        onClicked: removal.ask(modelData,true)
-                    }
-                }
-            }
-            ListView {
-                id: overview
-                visible: !win.showingSources
-                Layout.fillWidth: true; Layout.fillHeight: true; clip: true
-                model: win.s.overview
-                ScrollBar.vertical: ScrollBar {}
-                delegate: Column {
-                    required property var modelData
-                    width: overview.width
-                    RowLayout {
-                        width: parent.width
-                        Btn {
-                            Layout.fillWidth: true
-                            implicitHeight: win.t.size*2+win.t.padding*2+win.t.gap
-                            Accessible.name: modelData.title
-                            onClicked: win.openChat(modelData.id,0)
-                            contentItem: Column {
-                                spacing: win.t.gap
-                                Caption { width: parent.width; text: modelData.title; font.weight: Font.Medium }
-                                Caption {
-                                    width: parent.width
-                                    text: (modelData.snippet || "").replace(/\s+/g," ")
-                                    font.pixelSize: win.t.size-1*win.zoom
-                                    color: win.t.muted
-                                }
-                            }
-                        }
-                        Caption { text: modelData.date.slice(0,10); color: win.t.muted; font.pixelSize: win.t.size-2*win.zoom }
-                        Btn { text: "•••"; typeSize: 11*win.zoom; onClicked: win.context(Object.assign({kind:"chat"},modelData),this) }
-                    }
-                    Rectangle { width: parent.width; height: win.t.line; color: win.t.border }
-                }
-                footer: Btn { visible: win.s.more; text: "Show more"; onClicked: api.act("more",{id:win.s.pid}) }
-            }
         }
         ListView {
             id: timeline
@@ -479,7 +399,9 @@ ApplicationWindow {
     DropArea {
         anchors.fill: parent
         onDropped: drop => {
-            if (drop.hasUrls && (win.showingSources ? api.addSources(win.s.pid,drop.urls) : api.attach(drop.urls))) drop.acceptProposedAction()
+            const point=home.contextPanel.mapFromItem(this,drop.x,drop.y)
+            const sources=home.contextPanel.visible && (home.contextOnly || home.contextPanel.contains(point))
+            if (drop.hasUrls && (sources ? api.addSources(win.s.pid,drop.urls) : api.attach(drop.urls))) drop.acceptProposedAction()
         }
     }
     Popup {
@@ -487,30 +409,36 @@ ApplicationWindow {
         property var d: ({})
         parent: Overlay.overlay
         padding: win.t.gap
-        width: Math.round(245*win.zoom)
+        width: Math.min(win.width-16,Math.round(245*win.zoom))
         focus: true
         background: Rectangle { radius: win.t.radius; color: win.t.menu; border.color: win.t.border; border.width: win.t.line }
-        Column {
-            width: parent.width
-            component Choice: Btn { width: parent.width; alignLeft: true; onClicked: options.close() }
-            Choice { visible: options.d.kind==="composer"; text: "Attach file"; objectName: "attach"; onClicked: attachmentPicker.open() }
-            Choice { visible: options.d.kind==="project"; text: "New chat here"; onClicked: win.openChat(0,options.d.id) }
-            Choice {
-                objectName: "projectSources"
-                visible: options.d.kind==="project" || (options.d.kind==="chat" && !!options.d.project)
-                text: "Sources"
-                onClicked: if (win.openChat(0,options.d.kind==="project" ? options.d.id : options.d.project)) win.showingSources=true
+        contentItem: ScrollView {
+            implicitHeight: Math.min(menuChoices.implicitHeight,win.height-2*options.padding-16)
+            contentWidth: availableWidth
+            clip: true
+            Column {
+                id: menuChoices
+                width: parent.width
+                component Choice: Btn { width: parent.width; alignLeft: true; onClicked: options.close() }
+                Choice { visible: options.d.kind==="composer"; text: "Attach file"; objectName: "attach"; onClicked: attachmentPicker.open() }
+                Choice { visible: options.d.kind==="project"; text: "New chat here"; onClicked: win.openChat(0,options.d.id) }
+                Choice {
+                    objectName: "projectSources"
+                    visible: options.d.kind==="project" || (options.d.kind==="chat" && !!options.d.project)
+                    text: "Sources"
+                    onClicked: if (win.openChat(0,options.d.kind==="project" ? options.d.id : options.d.project)) win.showingSources=true
+                }
+                Choice { objectName: "projectMenuSettings"; visible: options.d.kind==="project"; text: "Project settings"; onClicked: win.editProject(options.d) }
+                Choice { visible: options.d.kind==="chat"; text: "Rename"; onClicked: { renameField.text=options.d.title; renameDialog.open() } }
+                Choice { visible: options.d.kind==="chat"; objectName: "move"; text: "Move to project"; onClicked: moveDialog.open() }
+                Choice { visible: options.d.kind==="chat" && options.d.id===win.s.cid; text: "Export conversation"; onClicked: files.choose("export") }
+                Choice { visible: options.d.kind==="chat"; objectName: "deleteChat"; text: "Delete chat"; ink: win.t.danger; onClicked: removal.ask(options.d,false) }
+                Choice { visible: options.d.kind==="new"; text: "New project"; onClicked: win.editProject({}) }
+                Choice { text: "Current instructions"; onClicked: win.inspect("") }
+                Choice { text: "Memory"; onClicked: memoryPanel.open() }
+                Choice { visible: options.d.kind!=="project"; text: "App settings"; onClicked: prefs.open() }
+                Choice { visible: options.d.kind==="project"; text: "Delete project"; ink: win.t.danger; onClicked: confirmDelete.open() }
             }
-            Choice { objectName: "projectMenuSettings"; visible: options.d.kind==="project"; text: "Project settings"; onClicked: win.editProject(options.d) }
-            Choice { visible: options.d.kind==="chat"; text: "Rename"; onClicked: { renameField.text=options.d.title; renameDialog.open() } }
-            Choice { visible: options.d.kind==="chat"; objectName: "move"; text: "Move to project"; onClicked: moveDialog.open() }
-            Choice { visible: options.d.kind==="chat" && options.d.id===win.s.cid; text: "Export conversation"; onClicked: files.choose("export") }
-            Choice { visible: options.d.kind==="chat"; objectName: "deleteChat"; text: "Delete chat"; ink: win.t.danger; onClicked: removal.ask(options.d,false) }
-            Choice { visible: options.d.kind==="new"; text: "New project"; onClicked: win.editProject({}) }
-            Choice { text: "Current instructions"; onClicked: win.inspect("") }
-            Choice { text: "Memory"; onClicked: memoryPanel.open() }
-            Choice { visible: options.d.kind!=="project"; text: "App settings"; onClicked: prefs.open() }
-            Choice { visible: options.d.kind==="project"; text: "Delete project"; ink: win.t.danger; onClicked: confirmDelete.open() }
         }
     }
     Sheet {
@@ -584,33 +512,40 @@ ApplicationWindow {
         id: projectDialog
         objectName: "projectDialog"
         property int pid
-        ColumnLayout {
-            width: parent.width
-            spacing: win.t.padding
-            Caption { text: projectDialog.pid ? "Project settings" : "New project"; font.pixelSize: win.t.size+5*win.zoom }
-            Field { id: projectName; objectName: "projectName"; Layout.fillWidth: true; placeholderText: "Project name" }
-            Caption { text: "Project instructions" }
-            Area {
-                id: projectPrompt; objectName: "projectPrompt"
-            Layout.fillWidth: true; Layout.preferredHeight: Math.min(210*zoom,win.height*0.28)
-                placeholder: "How should the assistant respond in this project?"
-            }
-            RowLayout {
-                Btn {
-                    visible: !!projectDialog.pid; text: "Delete"; ink: win.t.danger
-                    onClicked: {options.d={id:projectDialog.pid};projectDialog.close();confirmDelete.open()}
+        contentItem: ScrollView {
+            implicitHeight: projectForm.implicitHeight
+            contentWidth: availableWidth
+            clip: true
+            ColumnLayout {
+                id: projectForm
+                width: parent.width
+                spacing: win.t.padding
+                Caption { text: projectDialog.pid ? "Project settings" : "New project"; font.pixelSize: win.t.size+5*win.zoom }
+                Field { id: projectName; objectName: "projectName"; Layout.fillWidth: true; placeholderText: "Project name" }
+                Field { id: projectDescription; objectName: "projectDescription"; Layout.fillWidth: true; placeholderText: "Description (optional)" }
+                Caption { text: "Project instructions" }
+                Area {
+                    id: projectPrompt; objectName: "projectPrompt"
+                    Layout.fillWidth: true; Layout.preferredHeight: Math.min(210*zoom,win.height*0.28)
+                    placeholder: "How should the assistant respond in this project?"
                 }
-                Item { Layout.fillWidth: true }
-                Btn { text: "Cancel"; onClicked: projectDialog.close() }
-                Btn {
-                    objectName: "saveProject"
-                    text: projectDialog.pid ? "Save" : "Create"; primary: true
-                    onClicked: {
-                        const previous=win.key()
-                        const draft=box.input.text
-                        if (api.act("project",{id:projectDialog.pid,name:projectName.text,value:projectPrompt.text})) {
-                            projectDialog.close()
-                            if (!projectDialog.pid) { win.drafts[previous]=draft; box.input.clear(); win.openChat(0,win.s.pid) }
+                RowLayout {
+                    Btn {
+                        visible: !!projectDialog.pid; text: "Delete"; ink: win.t.danger
+                        onClicked: {options.d={id:projectDialog.pid};projectDialog.close();confirmDelete.open()}
+                    }
+                    Item { Layout.fillWidth: true }
+                    Btn { text: "Cancel"; onClicked: projectDialog.close() }
+                    Btn {
+                        objectName: "saveProject"
+                        text: projectDialog.pid ? "Save" : "Create"; primary: true
+                        onClicked: {
+                            const previous=win.key()
+                            const draft=box.input.text
+                            if (api.act("project",{id:projectDialog.pid,name:projectName.text,description:projectDescription.text,value:projectPrompt.text})) {
+                                projectDialog.close()
+                                if (!projectDialog.pid) { win.drafts[previous]=draft; box.input.clear(); win.openChat(0,win.s.pid) }
+                            }
                         }
                     }
                 }
