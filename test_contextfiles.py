@@ -1,0 +1,109 @@
+"""Disposable fixture home only. Never touches real memories or workspace grants."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from contextfiles import ContextFiles, select_sections
+
+
+class FakeStore:
+    def rows(self, scope):
+        return []
+
+
+class ContextFileTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name).resolve()
+        self.profile = self.home / "profile"
+        self.profile.mkdir()
+        self.qwen = self.home / "Projects/QwenProjects"
+        (self.qwen / "memory").mkdir(parents=True)
+        (self.home / "Projects/Chats").mkdir(parents=True)
+        (self.qwen / "identity.md").write_text("# About\n## Identity\nFixture identity.\n")
+
+    def test_select_sections(self):
+        text = "# Other\nignored\n## Who Casey is\nCasey lives in Canada.\n## Next\nignored too\n"
+        self.assertEqual(select_sections(text), "## Who Casey is\nCasey lives in Canada.")
+        with self.assertRaises(ValueError):
+            select_sections("# Nothing relevant\nbody\n")
+
+    def test_defaults_and_validation(self):
+        ctx = ContextFiles(self.profile, home=self.home)
+        self.assertEqual(ctx.error, "")
+        roots = {r["path"]: r["write"] for r in ctx.data["roots"]}
+        self.assertEqual(roots[str(self.qwen)], False)
+        self.assertEqual(roots[str(self.qwen / "memory")], True)
+        self.assertEqual(roots[str(self.home / "Projects/Chats")], False)
+        self.assertEqual(ctx.data["instructions"][0]["path"], str(self.qwen / "identity.md"))
+        archive = dict(roots=[dict(path=str(self.home / "Projects/Chats"), write=True)], instructions=[])
+        with self.assertRaises(ValueError):
+            ctx.validate(archive)
+        duplicate = dict(roots=[], instructions=[dict(path=str(self.qwen / "A.md"), identity=True),
+                                                 dict(path=str(self.qwen / "A.md"), identity=False)])
+        with self.assertRaises(ValueError):
+            ctx.validate(duplicate)
+        with self.assertRaises(ValueError):
+            ctx.validate(dict(roots=[], instructions=[dict(path=str(self.qwen / "notes.txt.bak"), identity=True)]))
+        with self.assertRaises(ValueError):
+            ctx.validate(dict(roots=[dict(path=str(self.home), write=False)], instructions=[]))
+
+    def test_save_load_startup_and_repair(self):
+        identity = self.qwen / "identity.md"
+        identity.write_text("# Header\nignored\n## Identity\nI am Casey.\n## Other\nignored\n")
+        data = dict(roots=[dict(path=str(self.qwen), write=False)],
+                    instructions=[dict(path=str(identity), identity=True)])
+        ctx = ContextFiles(self.profile, home=self.home)
+        ctx.save(data)
+        loaded = ContextFiles(self.profile, home=self.home)
+        self.assertEqual(loaded.error, "")
+        text = loaded.startup()
+        self.assertTrue(text.startswith("Startup · identity.md"))
+        self.assertIn("I am Casey.", text)
+        self.assertNotIn("ignored", text)
+        (self.profile / "workspace.json").write_text("{broken")
+        broken = ContextFiles(self.profile, home=self.home)
+        self.assertIn("Repair workspace grants", broken.error)
+        self.assertEqual(broken.data, dict(roots=[], instructions=[]))
+        with self.assertRaises(ValueError):
+            broken.startup()
+
+    def test_access_scopes_and_recall(self):
+        notes = self.qwen / "memory"
+        (notes / "personal.md").write_text("# Personal\nCasey prefers metric units for recipes.\nUnrelated line.\n")
+        ctx = ContextFiles(self.profile, home=self.home)
+        access = ctx.access(0)
+        self.assertIsNotNone(access)
+        self.assertIn("Casey prefers metric units for recipes.", access.read(str(notes / "personal.md")))
+        project = ctx.access(7)
+        with self.assertRaises(ValueError):
+            project.read(str(notes / "personal.md"))
+        found = ctx.recall(access, "metric units", [])
+        self.assertEqual(found[0]["text"], "Casey prefers metric units for recipes.")
+        self.assertEqual(found[0]["source"], "personal.md")
+        blocked = ctx.recall(access, "metric units",
+                             [dict(topic="units", fact="Casey prefers metric units")])
+        self.assertEqual(blocked, [])
+
+    def test_prepare_private_and_disabled(self):
+        (self.qwen / "memory" / "personal.md").write_text("# P\nCasey likes tea.\n")
+        ctx = ContextFiles(self.profile, home=self.home)
+        prepared = ctx.prepare(0, "Tell me about tea", "", store=FakeStore(), enabled=True)
+        self.assertEqual(prepared["refs"][0]["text"], "Casey likes tea.")
+        self.assertIsNotNone(prepared["access"])
+        private = ctx.prepare(0, "do not remember this", "", store=FakeStore(), enabled=True)
+        self.assertTrue(private["private"])
+        self.assertEqual(private["refs"], [])
+        self.assertFalse(private["access"].roots[self.qwen / "memory"])
+        off = ctx.prepare(0, "hello", "", store=FakeStore(), enabled=False)
+        self.assertTrue(off["private"])
+        ctx.save(dict(roots=[dict(path=str(self.qwen), write=False)],
+                      instructions=[dict(path=str(self.qwen / "gone.md"), identity=False)]))
+        with self.assertRaises(ValueError):
+            ctx.prepare(0, "hello", "", store=FakeStore(), enabled=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

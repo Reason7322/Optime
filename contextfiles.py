@@ -164,5 +164,5 @@ class ContextFiles:
         private=not enabled or bool(memory.PRIVATE.search(query) or memory.PRIVATE.search(prompt))
         access=self.access(pid,private)
         refs=[] if pid or private else self.recall(access,query,store.rows(0))
-        prefix='\n\n'.join(x for x in (identity,POLICY if access else '',prompt) if x)
-        return prefix,refs,access
+        # The caller composes the effective prompt; this only selects context.
+        return dict(identity=identity,private=private,refs=refs,access=access)

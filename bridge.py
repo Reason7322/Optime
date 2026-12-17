@@ -1,7 +1,9 @@
 import attachments
+import contextfiles
 import metrics
 from runtime import Runtime
 import threading
+import toolflow
 import time
 from PySide6.QtCore import QObject, Signal, Slot, QUrl
 from PySide6.QtGui import QGuiApplication
@@ -20,6 +22,7 @@ class Bridge(QObject):
     discovered = Signal(str,list)
     received = Signal(str,str,str)
     imported = Signal(str)
+    toolActivity = Signal(list)
 
     def __init__(self, library, theme_dir):
         super().__init__()
@@ -40,6 +43,8 @@ class Bridge(QObject):
         self.saved = time.monotonic()
         self.importing = False
         self.imported.connect(self.after_import)
+        self.context = contextfiles.ContextFiles(self.lib.path.parent)
+        self.toollog = []
 
     @Slot(result='QVariantMap')
     def state(self):
@@ -214,15 +219,18 @@ class Bridge(QObject):
                     raise ValueError("Wait for model management to finish")
                 self.runtime.pause()
                 key=self.draft_key()
-                self.cid,self.mid,payload = l.start(self.cid,self.pid,value,item,[] if item else self.files.get(key,[]))
+                extra,access=self.workspace_request(self.pid,value)
+                self.cid,self.mid,payload = l.start(self.cid,self.pid,value,item,[] if item else self.files.get(key,[]),extra)
                 if not item:
                     self.files.pop(key,None)
                 self.filesChanged.emit(self.attached())
                 self.measure({})
                 self.body=self.reason=''
+                self.toollog=[]
                 self.progress.emit('','')
                 self.cancel=threading.Event()
-                threading.Thread(target=self.generate,args=(cfg,payload,self.cancel),daemon=True).start()
+                session=toolflow.Session(access,self.cancel) if access else None
+                threading.Thread(target=self.generate,args=(cfg,payload,self.cancel,session),daemon=True).start()
             elif op=='export':
                 l.export(self.cid,value)
                 self.notice.emit("Conversation exported")
@@ -270,39 +278,99 @@ class Bridge(QObject):
         except Exception as exc:
             self.notice.emit(str(exc))
 
-    def generate(self,cfg,payload,cancel):
+    def workspace_request(self,pid,body):
+        """Compose startup context and workspace tools for one outgoing request."""
+        query=body
+        if not query.strip() and self.cid:
+            row=self.lib.run("select body from messages where chat=? and role='user' order by id desc limit 1",(self.cid,)).fetchone()
+            query=row[0] if row else ''
+        try:
+            prepared=self.context.prepare(pid,query,self.lib.prompt(pid),self.lib.memory,
+                                          self.lib.settings()['memory']=='on')
+        except ValueError as exc:
+            self.notice.emit(str(exc))
+            return None,None
+        access=prepared['access']
+        tools=access.tools() if access else []
+        if not tools:
+            return None,None
+        extra=dict(startup=prepared['identity'],policy=contextfiles.POLICY,
+                   refs=prepared['refs'],tools=tools)
+        return extra,access
+
+    def generate(self,cfg,payload,cancel,session=None):
         url=cfg['endpoint']
         answer=reason=error=''
         last=0
         meter=None
+        stats=None
         try:
-            stats=metrics.preflight(url,payload,cfg,cancel)
-            self.measurement.emit(stats.copy())
-            if stats['capacity'] and stats['input']+stats['reserve']>=stats['capacity']:
-                raise ValueError("Context limit reached · "+metrics.display(stats)['label']+
-                                 ". Compact history, reduce output reservation or edit files. No completion requested.")
-            payload['stream_options']={'include_usage':True}
-            if stats['source']=='server':
-                payload['timings_per_token']=True
-            meter=metrics.Meter(stats)
             def observe(chunk):
                 meter.observe(chunk)
                 if time.monotonic()-meter.tick>.25:
                     self.measurement.emit(stats.copy())
                     meter.tick=time.monotonic()
-            for text,thought in client.stream(url,payload,cancel,observe):
-                answer+=text
-                reason+=thought
-                now=time.monotonic()
-                if now-last>=0.045:
-                    self.received.emit(answer,reason,'')
-                    answer=reason=''
-                    last=now
+            # One completion per round; structured tool calls continue the same turn.
+            while True:
+                stats=metrics.preflight(url,payload,cfg,cancel)
+                self.measurement.emit(stats.copy())
+                if stats['capacity'] and stats['input']+stats['reserve']>=stats['capacity']:
+                    raise ValueError("Context limit reached · "+metrics.display(stats)['label']+
+                                     ". Compact history, reduce output reservation or edit files. No completion requested.")
+                payload['stream_options']={'include_usage':True}
+                if stats['source']=='server':
+                    payload['timings_per_token']=True
+                if meter is None:
+                    meter=metrics.Meter(stats)
+                calls=toolflow.Calls() if session else None
+                round_answer=''
+                for text,thought in client.stream(url,payload,cancel,observe,calls):
+                    answer+=text
+                    round_answer+=text
+                    reason+=thought
+                    now=time.monotonic()
+                    if now-last>=0.045:
+                        self.received.emit(answer,reason,'')
+                        answer=reason=''
+                        last=now
+                if calls is None:
+                    break
+                complete=calls.complete()
+                if not complete:
+                    break
+                if cancel.is_set():
+                    break
+                session.respond(payload['messages'],complete,round_answer)
+                self.toollog=list(session.activity)
+                self.toolActivity.emit(self.toollog[-30:])
         except Exception as exc:
             error=str(exc) or 'Connection failed'
         if meter:
             self.measurement.emit(meter.finish().copy())
         self.received.emit(answer,reason,error or 'DONE')
+
+    @Slot(result='QVariantMap')
+    def workspace_state(self):
+        ctx=self.context
+        return dict(roots=ctx.data['roots'],instructions=ctx.data['instructions'],
+                    error=ctx.error,policy=contextfiles.POLICY,activity=self.toollog[-30:])
+
+    @Slot('QVariantMap',result=bool)
+    def save_workspace(self,data):
+        try:
+            self.context.save(data)
+            self.changed.emit(False)
+            return True
+        except Exception as exc:
+            self.notice.emit(f"Workspace rejected · {exc}")
+            return False
+
+    @Slot(result=str)
+    def startup_text(self):
+        try:
+            return self.context.startup()
+        except Exception as exc:
+            return f"Unavailable · {exc}"
 
     @Slot(str,str,str)
     def receive(self,answer,reason,end):

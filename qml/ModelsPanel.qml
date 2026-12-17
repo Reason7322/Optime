@@ -24,7 +24,6 @@ Sheet {
     }
     FileDialog {
         id: file
-        options: FileDialog.DontUseNativeDialog
         nameFilters: ["GGUF files (*.gguf)"]
         onAccepted: {
             let path=api.localPath(selectedFile)
@@ -33,7 +32,6 @@ Sheet {
     }
     FolderDialog {
         id: folder
-        options: FolderDialog.DontUseNativeDialog
         onAccepted: control.action("add",{path:api.localPath(selectedFolder)})
     }
     contentItem: ScrollView {

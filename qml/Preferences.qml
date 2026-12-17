@@ -29,6 +29,7 @@ Sheet {
             Caption { text: "Settings"; font.pixelSize: win.t.size+6; font.bold: true }
             RowLayout {
                 Btn { objectName: "memory"; text: "Memory"; selected: true; onClicked: win.memories.open() }
+                Btn { objectName: "workspace"; text: "Workspace"; selected: true; onClicked: win.workspacePage.open() }
                 Btn { text: "Local models"; selected: true; onClicked: {panel.close();win.modelsPage.open()} }
             }
             Caption { text: "Appearance   ·   applied immediately"; color: win.t.muted }

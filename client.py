@@ -127,12 +127,17 @@ class _Thinking:
                 self.inside = not self.inside
 
 
-def stream(endpoint, payload, stop, observe=None):
-    """Yield (answer, reasoning) deltas. A stopped stream is always partial."""
+def stream(endpoint, payload, stop, observe=None, calls=None):
+    """Yield (answer, reasoning) deltas. A stopped stream is always partial.
+
+    With calls, structured tool-call deltas are assembled by toolflow.Calls; a
+    tool_calls finish ends the round normally and calls.complete() decides whether
+    a call is actionable. Without calls, any non-stop finish is an error."""
     if stop.is_set():
         return
     thinking = _Thinking()
     has_answer = False
+    tool_round = False
     try:
         with _request(endpoint, "/chat/completions", dict(payload, stream=True), stop) as response:
             for event in _events(response):
@@ -143,7 +148,7 @@ def stream(endpoint, payload, stop, observe=None):
                         raise ValueError("Stream ended during <think>. Response is incomplete.")
                     if thinking.pending:
                         yield thinking.pending, ""
-                    elif not has_answer:
+                    elif not has_answer and not tool_round:
                         raise ValueError("The server returned no answer. Check the token budget.")
                     return
                 chunk = json.loads(event)
@@ -160,6 +165,8 @@ def stream(endpoint, payload, stop, observe=None):
                 delta = choice.get("delta", {})
                 if not isinstance(delta, dict):
                     raise ValueError("Invalid response delta")
+                if calls is not None and "tool_calls" in delta:
+                    calls.feed(delta, None)
                 reason = delta.get("reasoning_content") or delta.get("reasoning") or delta.get("thinking") or ""
                 text = delta.get("content") or ""
                 if not isinstance(text, str) or not isinstance(reason, str):
@@ -170,8 +177,14 @@ def stream(endpoint, payload, stop, observe=None):
                     has_answer |= bool(answer.strip())
                     yield answer, reasoning
                 finish = choice.get("finish_reason")
-                if finish and finish != "stop":
-                    raise ValueError(f"Generation ended early ({finish}). Response may be incomplete.")
+                if finish:
+                    if calls is not None:
+                        calls.feed({}, finish)
+                        if finish == "tool_calls":
+                            tool_round = True
+                            continue
+                    if finish != "stop":
+                        raise ValueError(f"Generation ended early ({finish}). Response may be incomplete.")
     except (ConnectionError, ValueError):
         if not stop.is_set():
             raise

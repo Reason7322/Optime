@@ -1,5 +1,7 @@
 """Opt-in, self-contained product exercise. No user profile, clipboard or global input."""
 import json
+import os
+from pathlib import Path
 from PySide6.QtCore import QUrl
 import threading
 import time
@@ -39,6 +41,25 @@ class Mock(BaseHTTPRequestHandler):
                 ops=[{'op':'set','topic':'unit preference','quote':'prefer metric','fact':'Use SI units','from':[]}]
             return self.reply(dict(choices=[dict(finish_reason='stop',message=dict(content=json.dumps(dict(operations=ops))))]))
         self.server.requests.append(payload)
+        tool=any(m.get('role')=='tool' for m in payload['messages'])
+        if payload.get('tools') and not tool:
+            # One structured round: advertise a call, then hand control back.
+            call=dict(index=0,id='call_fixture',type='function',
+                      function=dict(name='read_file',arguments=json.dumps(dict(path=str(self.server.fixture)))))
+            self.send_response(200)
+            self.send_header("Content-Type","text/event-stream")
+            self.end_headers()
+            for chunk in [dict(choices=[dict(delta=dict(tool_calls=[call]))]),
+                          dict(choices=[dict(delta={},finish_reason="tool_calls")])]:
+                try:
+                    self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
+                except OSError:
+                    return
+            try:
+                self.wfile.write(b"data: [DONE]\n\n")
+            except OSError:
+                pass
+            return
         self.send_response(200)
         self.send_header("Content-Type","text/event-stream")
         self.end_headers()
@@ -281,13 +302,43 @@ def run(app,win,bridge,root):
                 restored.close()
             print("PASS · model profile edit, multi-file Qt drop and removal",flush=True)
             print("PASS · external connect, cross-chat retrieval, overflow blocked, attachment reopen and restore",flush=True)
+            # Workspace tools through the real request path with the mock backend.
+            server.tokens=210
+            # The granted root must live outside the library/profile directory.
+            wsdir=root.parent/'wsdata'
+            wsdir.mkdir(exist_ok=True)
+            fixture=wsdir/'note.md'
+            fixture.write_text('Fixture: workspace tools work.')
+            server.fixture=fixture
+            (root/'workspace.json').write_text(json.dumps(
+                dict(roots=[dict(path=str(wsdir),write=True)],instructions=[])))
+            import contextfiles
+            bridge.context=contextfiles.ContextFiles(bridge.lib.path.parent)
+            n=len(server.requests)
+            assert bridge.act('send',dict(value='Read the workspace fixture.'))
+            wait(1400)
+            assert not bridge.mid and bridge.lib.history(bridge.cid)[-1]['status']=='complete'
+            assert len(server.requests)==n+2
+            assert any(t['function']['name']=='read_file' for t in server.requests[n]['tools'])
+            tool=[m for m in server.requests[n+1]['messages'] if m['role']=='tool']
+            assert tool and 'Fixture: workspace tools work.' in tool[0]['content']
+            assert bridge.toollog and bridge.toollog[0].startswith('read_file')
+            print("PASS · workspace tool round, tool result returned to model, activity recorded",flush=True)
             click("files")
             shot("library")
             click("chooseFile")
-            assert item("picker").property("visible")
-            for window in app.topLevelWindows():
-                if window!=win and window.isVisible() and hasattr(window,'grabWindow'):
-                    window.grabWindow().save(str(root/'picker.png'))
+            wait(400)
+            # Native portal dialogs live outside the app process; the QML item or an
+            # extra top-level window proves the picker opened in either mode.
+            extras=[w for w in app.topLevelWindows() if w!=win and w.isVisible() and hasattr(w,'grabWindow')]
+            assert item("picker").property("visible") or extras
+            # Portal backend comms are truncated to 15 chars: "xdg-desktop-porta".
+            portal=[p.name for p in Path('/proc').iterdir() if p.name.isdigit()
+                    and (p/'comm').is_file() and 'porta' in (p/'comm').read_text().strip()]
+            print("PICKER native=",item("picker").property("visible"),"extraWindows=",len(extras),
+                  "portalProcesses=",portal,flush=True)
+            for window in extras:
+                window.grabWindow().save(str(root/'picker.png'))
 
             QTest.keyClick(win,Qt.Key_Escape)
             print("PASS · AGENTS.md, memory protocol fixture, exact count path and timing fixture",flush=True)

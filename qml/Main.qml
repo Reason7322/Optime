@@ -15,6 +15,7 @@ ApplicationWindow {
     property var attachedFiles: api.attached()
     property alias memories: memoryPanel
     property alias modelsPage: modelsPanel
+    property alias workspacePage: workspaceSheet
     Connections {
         target: control
         function onChanged() { win.runtimeState=control.info() }
@@ -134,6 +135,7 @@ ApplicationWindow {
         function onContextChanged(data) { win.usage=data }
         function onProgress(body,reason) { win.answer=body; win.thought=reason }
         function onNotice(message) { win.notify(message) }
+        function onToolActivity(activity) { if (workspaceSheet.opened) workspaceSheet.refresh() }
     }
     Shortcut { sequence: "Ctrl+N"; onActivated: win.openChat(0,0) }
     Shortcut { sequence: "Ctrl+K"; onActivated: {win.sidebar=true; rail.find()} }
@@ -307,9 +309,9 @@ ApplicationWindow {
     MemoryPanel { id: memoryPanel }
     ModelsPanel { id: modelsPanel }
     ContextPanel { id: contextPanel }
+    WorkspacePanel { id: workspaceSheet }
     FileDialog {
         id: attachmentPicker
-        options: FileDialog.DontUseNativeDialog
         fileMode: FileDialog.OpenFiles
         onAccepted: api.attach(selectedFiles)
     }
@@ -434,14 +436,13 @@ ApplicationWindow {
         FileDialog {
             id: filePicker
             objectName: "picker"
-            options: FileDialog.DontUseNativeDialog | FileDialog.DontConfirmOverwrite
+            options: FileDialog.DontConfirmOverwrite
             fileMode: files.op==="backup" || files.op==="export" ? FileDialog.SaveFile : FileDialog.OpenFile
             onAccepted: path.text=api.localPath(selectedFile)
         }
         FolderDialog {
             id: folderPicker
             objectName: "folderPicker"
-            options: FolderDialog.DontUseNativeDialog
             onAccepted: path.text=api.localPath(selectedFolder)
         }
         property string op: "backup"
