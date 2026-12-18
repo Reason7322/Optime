@@ -553,12 +553,8 @@ class Bridge(QObject):
                     self.measurement.emit(stats.copy())
                     meter.tick=time.monotonic()
             # One completion per round; structured tool calls continue the same turn.
-            final=False
             while True:
                 self.activity.emit('processing','Processing prompt')
-                if final:
-                    payload.pop('tools',None)
-                    payload['messages'].append(dict(role='user',content='Optime · '+toolflow.FINAL_NOTE))
                 stats=metrics.preflight(url,payload,cfg,cancel)
                 self.measurement.emit(stats.copy())
                 if stats['capacity'] and stats['input']+stats['reserve']>=stats['capacity']:
@@ -594,18 +590,12 @@ class Bridge(QObject):
                     break
                 if cancel.is_set():
                     break
-                if final:
-                    # Even a stray tool call ends the turn gracefully here.
-                    break
                 names=[]
                 for call in complete:
                     label=TOOL_LABELS.get(call['function']['name'],call['function']['name'])
                     if label not in names:
                         names.append(label)
                 self.activity.emit('tool','Running '+' · '.join(names))
-                if session.exhausted(len(complete)):
-                    final=True
-                    continue
                 session.respond(payload['messages'],complete,round_answer)
                 if session.web_only:
                     payload['tools']=session.web.tools()

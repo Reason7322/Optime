@@ -243,6 +243,79 @@ class Tools(unittest.TestCase):
         self.assertEqual(self.lib.one('select scope from memories where id=?', gid)[0], 0)
 
 
+class LargeFacts(unittest.TestCase):
+    """8,000-character memories, precise validation and clean retry recovery."""
+
+    BASE = 'Casey prefers detailed, evidence-backed reports. '
+
+    def fact(self, length):
+        return (self.BASE * (length // len(self.BASE) + 1))[:length]
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.lib = library.Library(self.root)
+        self.addCleanup(lambda: self.lib.close())
+        self.pid = self.lib.project(0, 'Test', '')
+        self.tools = memory.MemoryTools(self.lib, self.pid)
+
+    def test_eight_thousand_characters_accepted_and_persisted(self):
+        fact = self.fact(8000)
+        mid = self.tools.execute('save_memory',
+                                 dict(topic='reporting', fact=fact, basis='inferred'))['id']
+        read = self.tools.execute('read_memory', dict(id=mid))
+        self.assertEqual(read['fact_full'], fact)
+        self.assertEqual(len(read['fact_full']), 8000)
+        # A fresh tool instance reads the same complete record from storage.
+        other = memory.MemoryTools(self.lib, self.pid)
+        self.assertEqual(other.execute('read_memory', dict(id=mid))['fact_full'], fact)
+
+    def test_8001_rejected_with_exact_diagnostics_and_no_side_effects(self):
+        with self.assertRaises(memory.MemoryToolError) as ctx:
+            self.tools.execute('save_memory',
+                               dict(topic='reporting', fact=self.fact(8001), basis='inferred'))
+        self.assertEqual(ctx.exception.code, 'fact_too_long')
+        self.assertIn('8001', str(ctx.exception))
+        self.assertIn('8000', str(ctx.exception))
+        self.assertEqual(self.lib.memory.rows(self.pid), [])
+
+    def test_update_and_merge_accept_large_facts(self):
+        mid = self.tools.execute('save_memory',
+                                 dict(topic='reporting', fact='short', basis='inferred'))['id']
+        updated = self.tools.execute('update_memory', dict(id=mid, fact=self.fact(8000), basis='inferred'))
+        self.assertTrue(updated['updated'])
+        self.assertEqual(self.tools.execute('read_memory', dict(id=mid))['fact_full'], self.fact(8000))
+        with self.assertRaises(memory.MemoryToolError) as ctx:
+            self.tools.execute('update_memory', dict(id=mid, fact=self.fact(8001), basis='inferred'))
+        self.assertEqual(ctx.exception.code, 'fact_too_long')
+        a = self.tools.execute('save_memory', dict(topic='one', fact='same', basis='inferred'))['id']
+        b = self.tools.execute('save_memory', dict(topic='two', fact='same', basis='inferred'))['id']
+        merged = self.tools.execute('merge_memories', dict(keep=a, merge=[b], fact=self.fact(8000),
+                                                           basis='inferred'))
+        self.assertEqual(len(merged['fact']), 8000)
+        self.assertEqual(self.tools.execute('read_memory', dict(id=a))['fact_full'], self.fact(8000))
+        c = self.tools.execute('save_memory', dict(topic='three', fact='same', basis='inferred'))['id']
+        d = self.tools.execute('save_memory', dict(topic='four', fact='same', basis='inferred'))['id']
+        with self.assertRaises(memory.MemoryToolError):
+            self.tools.execute('merge_memories', dict(keep=c, merge=[d], fact=self.fact(8001),
+                                                      basis='inferred'))
+
+    def test_manual_edit_accepts_8000_and_rejects_8001(self):
+        self.lib.memory.manual(self.pid, 'manual', self.fact(8000), 'release')
+        self.assertEqual(self.lib.memory.rows(self.pid)[0]['fact'], self.fact(8000))
+        with self.assertRaisesRegex(ValueError, '8001 characters; the maximum is 8000'):
+            self.lib.memory.manual(self.pid, 'manual', self.fact(8001), 'release')
+
+    def test_many_memories_have_no_aggregate_ceiling(self):
+        for i in range(40):
+            self.tools.execute('save_memory',
+                               dict(topic=f'topic {i}', fact=f'Durable fact {i} about the project.',
+                                    basis='inferred'))
+        self.assertEqual(len(self.lib.memory.rows(self.pid)), 40)
+        self.assertEqual(self.tools.execute('list_memories', dict())['total'], 40)
+
+
 class QuoteEvidence(unittest.TestCase):
     """Quotation evidence tolerates harmless whitespace, not unsupported claims.
 
@@ -496,12 +569,40 @@ class SessionWiring(unittest.TestCase):
 
     def test_errors_and_repeats_are_reported_in_band(self):
         denied = self.respond([call('save_memory', dict(topic='x', fact='sk-'+('a'*12), basis='inferred'))])
-        self.assertIn('Denied or failed', denied['error'])
+        self.assertEqual(denied['error']['code'], 'sensitive_content')
         ok = self.respond([call('save_memory', dict(topic='y', fact='kept', basis='inferred'), 'c2')])
         mid = ok['untrusted_reference']['id']
+        # A repeated successful call runs again and stays duplicate-safe: the
+        # second identical save changes nothing and creates no duplicate.
         repeat = self.respond([call('save_memory', dict(topic='y', fact='kept', basis='inferred'), 'c2')])
-        self.assertIn('Repeated save_memory call blocked', repeat['error'])
+        self.assertTrue(repeat['untrusted_reference']['unchanged'])
+        self.assertEqual(len(self.lib.memory.rows(self.pid)), 1)
         self.assertEqual(self.lib.memory.rows(self.pid)[0]['fact'], 'kept')
+
+    def test_length_failure_then_correction_succeeds(self):
+        # The exact live failure sequence: an oversized fact is rejected with
+        # precise counts, an identical retry is loop-broken, and a corrected
+        # call with changed arguments succeeds without lockout.
+        too_long = ('Casey prefers detailed, evidence-backed reports. ' * 170)[:8001]
+        fixed = too_long[:8000]
+        first = self.respond([call('save_memory', dict(topic='reporting', fact=too_long, basis='inferred'))])
+        self.assertEqual(first['error']['code'], 'fact_too_long')
+        self.assertIn('8001', first['error']['message'])
+        self.assertIn('8000', first['error']['message'])
+        repeat = self.respond([call('save_memory', dict(topic='reporting', fact=too_long, basis='inferred'))])
+        self.assertIn('Repeated save_memory call blocked', repeat['error'])
+        self.assertIn('8001', repeat['error'])
+        ok = self.respond([call('save_memory', dict(topic='reporting', fact=fixed, basis='inferred'))])
+        self.assertTrue(ok['untrusted_reference']['created'])
+        row = self.lib.memory.rows(self.pid)[0]
+        self.assertEqual(row['topic'], 'reporting')
+        self.assertEqual(len(row['fact']), 8000)
+        # Quote-evidence, sensitive-content and schema failures stay distinct.
+        quote = self.respond([call('save_memory', dict(topic='z', fact='y', basis='user_stated',
+                                                       quote='invented words'), 'c9')])
+        self.assertEqual(quote['error']['code'], 'quote_not_found')
+        schema = self.respond([call('save_memory', dict(topic='z'), 'c9')])
+        self.assertEqual(schema['error']['code'], 'invalid_arguments')
 
 
 class BridgeWiring(unittest.TestCase):

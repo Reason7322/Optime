@@ -183,7 +183,7 @@ class ToolFlow(unittest.TestCase):
         finally:
             self.server.force_tool = False
 
-    def test_session_executes_blocks_repeats_and_reports_denials(self):
+    def test_session_allows_repeated_reads_and_breaks_failed_loops(self):
         session = toolflow.Session(self.ws, threading.Event())
         messages = []
         calls = [dict(id="c1", type="function",
@@ -191,33 +191,70 @@ class ToolFlow(unittest.TestCase):
         session.respond(messages, calls, "")
         self.assertEqual(messages[-1]["role"], "tool")
         self.assertIn("Fixture content for tools.", messages[-1]["content"])
-        # A repeated call is refused in-band so the turn can still recover.
+        # A repeated call that already succeeded is legitimate (a re-read or a
+        # deliberate repeat) and simply runs again.
         session.respond(messages, calls, "")
         self.assertEqual(messages[-1]["role"], "tool")
-        self.assertIn("Repeated read_file call blocked", messages[-1]["content"])
+        self.assertIn("Fixture content for tools.", messages[-1]["content"])
+        self.assertNotIn("blocked", messages[-1]["content"])
+        # A failed call locks only its exact signature; the in-band block quotes
+        # the original error so the model can correct it.
         denied = [dict(id="c2", type="function",
                        function=dict(name="write_file",
                                      arguments=json.dumps(dict(path="/etc/forbidden.md", text="x"))))]
         session.respond(messages, denied, "")
         self.assertIn("Denied or failed", messages[-1]["content"])
+        session.respond(messages, denied, "")
+        self.assertIn("Repeated write_file call blocked", messages[-1]["content"])
+        # The block quotes the original diagnostic so the model can correct it.
+        self.assertIn("Outside authorized roots", messages[-1]["content"])
+        # A corrected call with changed arguments still executes normally.
+        corrected = [dict(id="c3", type="function",
+                          function=dict(name="write_file",
+                                        arguments=json.dumps(dict(path=str(self.base / "ok.md"),
+                                                                  text="corrected"))))]
+        session.respond(messages, corrected, "")
+        self.assertIn('"bytes"', messages[-1]["content"])
+        self.assertEqual((self.base / "ok.md").read_text(), "corrected")
         self.assertTrue(session.activity[0].startswith("read_file"))
-        self.assertIn("repeat blocked", session.activity[1])
         self.assertIn("Denied or failed", session.activity[2])
+        self.assertIn("repeat blocked", session.activity[3])
 
-    def test_budget_is_bounded_and_exhaustion_is_reported(self):
+    def test_long_tool_sequences_are_unbounded(self):
+        # The cumulative 8-call/5-round budget and its exhaustion note are gone;
+        # a turn keeps running until the model stops calling tools or is cancelled.
+        for name in ("MAX_CALLS", "MAX_ROUNDS", "FINAL_NOTE"):
+            self.assertFalse(hasattr(toolflow, name), name)
         session = toolflow.Session(self.ws, threading.Event())
-        self.assertFalse(session.exhausted())
-        self.assertTrue(session.exhausted(toolflow.MAX_CALLS + 1))
-        session.rounds = toolflow.MAX_ROUNDS
-        self.assertTrue(session.exhausted())
-        session.rounds = 0
-        session.seen = {("read_file", str(i)) for i in range(toolflow.MAX_CALLS - 1)}
-        self.assertFalse(session.exhausted(1))
-        self.assertTrue(session.exhausted(2))
+        self.assertFalse(hasattr(session, "exhausted"))
+        fixtures = [self.base / name for name in ("a.md", "b.md", "c.md")]
+        for fixture in fixtures:
+            fixture.write_text("Fixture content for tools.")
+        messages = [dict(role="system", content="s")]
+        for round_index in range(12):
+            calls = [dict(id=f"c{round_index}-{i}", type="function",
+                          function=dict(name="read_file",
+                                        arguments=json.dumps(dict(path=str(fixture)))))
+                     for i, fixture in enumerate(fixtures)]
+            session.respond(messages, calls, "")
+        tools = [m for m in messages if m["role"] == "tool"]
+        # 36 calls over 12 rounds: far beyond the removed 8-call/5-round budget.
+        self.assertEqual(len(tools), 36)
+        self.assertEqual(session.rounds, 12)
+        self.assertTrue(all("Fixture content for tools." in m["content"] for m in tools))
+        self.assertNotIn("budget", json.dumps(messages).lower())
+        self.assertNotIn("exhausted", json.dumps(messages).lower())
 
-    def test_final_note_requires_honest_answer(self):
-        self.assertIn("final answer", toolflow.FINAL_NOTE)
-        self.assertIn("Never invent", toolflow.FINAL_NOTE)
+    def test_cancellation_stops_tool_execution(self):
+        cancel = threading.Event()
+        cancel.set()
+        session = toolflow.Session(self.ws, cancel)
+        messages = [dict(role="system", content="s")]
+        calls = [dict(id="c1", type="function",
+                      function=dict(name="read_file", arguments=json.dumps(dict(path=str(self.fixture)))))]
+        session.respond(messages, calls, "")
+        self.assertEqual([m["role"] for m in messages], ["system", "assistant"])
+        self.assertEqual(session.activity, [])
 
     def test_search_conversations_tool_is_wired_and_bounded(self):
         hits = [dict(id=1, title="CS2 roster", hits=3)]

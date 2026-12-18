@@ -101,6 +101,13 @@ class Mock(BaseHTTPRequestHandler):
                 call_id='call_memory_delete'
             self._tool_round(call_id,wanted,args)
             return
+        # Forced-fail mode replays the same failing read_file round, exercising
+        # the repeated-failure loop break without any cumulative tool budget.
+        if getattr(self.server,'force_fail',0)>0:
+            self.server.force_fail-=1
+            self._tool_round('call_fail','read_file',
+                             dict(path=str(self.server.fixture)+'-missing.md'))
+            return
         # Forced mode replays search_conversations: the real threaded retrieval
         # path through Session.respond on the generate worker. Normal mode
         # drives the read_file fixture round.
@@ -1082,7 +1089,9 @@ def run(app,win,bridge,root):
             assert bridge.toollog and bridge.toollog[0].startswith('read_file')
             assert any(phase=='tool' and 'Reading files' in detail for phase,detail in activityPhases)
             print("PASS · workspace tool round, tool result returned to model, activity recorded",flush=True)
-            # Tool budget exhaustion must recover gracefully, not collapse.
+            # Unbounded tool rounds: nine identical forced searches all execute
+            # (repeats of a successful call are legitimate) and the turn ends
+            # normally with no budget-exhaustion note.
             server.force_tools=9
             n=len(server.requests)
             assert bridge.act('send',dict(value='Continue the CS2 roster discussion.'))
@@ -1092,13 +1101,29 @@ def run(app,win,bridge,root):
             assert last['status']=='complete',last['error']
             final_req=server.requests[-1]
             assert final_req['messages']==server.counted
-            assert 'tools' not in final_req
-            assert any(m['role']=='user' and 'final answer' in str(m.get('content','')) for m in final_req['messages'])
-            assert any('repeat blocked' in entry for entry in bridge.toollog)
+            assert 'tools' in final_req
+            assert not any(m['role']=='user' and 'final answer' in str(m.get('content','')) for m in final_req['messages'])
+            assert not any('budget' in str(m.get('content','')) for m in final_req['messages'])
+            assert sum(entry.startswith('search_conversations') for entry in bridge.toollog)==9,bridge.toollog
+            assert not any('repeat blocked' in entry for entry in bridge.toollog)
             # The forced rounds ran search_conversations through the generate
             # worker thread; a shared main-thread connection would fail here.
-            assert any(entry.startswith('search_conversations') for entry in bridge.toollog)
-            print("PASS · tool budget exhausted, graceful final no-tools round completed",flush=True)
+            print("PASS · long tool sequence completed with no budget exhaustion",flush=True)
+            # An identical failing call must not loop forever: the first failure
+            # is reported, repeats are loop-broken in-band quoting the error, and
+            # the turn still completes with a normal answer.
+            server.force_fail=3
+            assert bridge.act('send',dict(value='Read the missing file.'))
+            wait(2500)
+            assert not bridge.mid
+            last=bridge.lib.history(bridge.cid)[-1]
+            assert last['status']=='complete',last['error']
+            fails=[entry for entry in bridge.toollog if entry.startswith('read_file')]
+            assert len(fails)==3,fails
+            assert 'Denied or failed' in fails[0]
+            assert all('repeat blocked' in entry for entry in fails[1:])
+            print("PASS · repeated failing call loop-broken, turn completed",flush=True)
+            server.force_fail=0
             disposable=0
             for i in range(35):
                 disposable,mid,_=bridge.lib.start(disposable,0,"Scrolling "+str(i))
@@ -1173,6 +1198,7 @@ def run(app,win,bridge,root):
             QMetaObject.invokeMethod(item("sourcePicker"),"close")
             wait(150)
             server.force_tools=0
+            server.force_fail=0
             server.tokens=None
             full=root/'Complete.md'
             full.write_text("Line one.\n"*2000+"Final marker.")
