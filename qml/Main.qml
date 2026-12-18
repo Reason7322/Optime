@@ -145,6 +145,9 @@ ApplicationWindow {
         if (text) {
             const req=JSON.parse(text)
             content.text=req.model+" · "+req.endpoint+"\n\n"+(req.prompt || "(No system prompt)")+(req.summary ? "\n\nSummary through message "+req.summary.through+"\n"+req.summary.summary : "")
+            if (req.references && req.references.length)
+                content.text+="\n\nOptime · untrusted reference data\n"+req.references.map(r=>
+                    r.type+" · "+r.coverage+" · "+(r.names ? r.names.join(", ") : JSON.stringify(r.items))).join("\n")
             if (req.document)
                 content.text+="\n\nEntire document requested · "+req.document.name+"\n"+req.document.size+" bytes\nSHA-256 "+req.document.sha
             if (req.sources && req.sources.length)

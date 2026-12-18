@@ -713,7 +713,11 @@ def run(app,win,bridge,root):
             assert server.requests[0].get('chat_template_kwargs')=={'reasoning_effort':'high'}
             assert "AGENTS.md" in server.requests[0]['messages'][1]['content']
             assert server.counted==server.requests[0]['messages']
-            assert 'sample orbit 47' in server.counted[-1]['content']
+            assert server.counted[-1]==dict(role='user',content='Which planets are closest to the Sun? I prefer metric.')
+            ref=json.loads(server.counted[-2]['content'])
+            assert ref['type']=='project_source' and ref['coverage']=='partial'
+            assert 'sample orbit 47' in ref['items'][0]['text']
+            assert json.loads(server.counted[1]['content'])['type']=='attachment'
             assert 'sample orbit 47' in bridge.history()[-1]['request']
             print("PASS · Sources, inspection, instructions, snapshot and preflight",flush=True)
             assert bridge.stats['output']==120 and bridge.stats['generationRate']==30
@@ -829,8 +833,12 @@ def run(app,win,bridge,root):
             click("submit")
             wait(380)
             assert bridge.lib.history(bridge.cid)[-1]['status']=='stopped'
-            assert len(server.requests[-1]['messages'])==4
-            assert '"unit preference": "I prefer metric"' in server.requests[-1]['messages'][0]['content']
+            subsequent=server.requests[-1]['messages']
+            assert [m['role'] for m in subsequent]==['system','user','user','assistant','user','user']
+            assert json.loads(subsequent[1]['content'])['type']=='attachment'
+            assert 'sample orbit 47' not in str(subsequent)
+            assert json.loads(subsequent[-2]['content'])['items']['unit preference']=='I prefer metric'
+            assert subsequent[-1]['content']=='Continue'
             print("PASS · subsequent mock chat received scoped preference from SQLite",flush=True)
             shot("stopped")
             original=bridge.cid
@@ -923,6 +931,7 @@ def run(app,win,bridge,root):
             last=bridge.lib.history(bridge.cid)[-1]
             assert last['status']=='complete',last['error']
             final_req=server.requests[-1]
+            assert final_req['messages']==server.counted
             assert 'tools' not in final_req
             assert any(m['role']=='user' and 'final answer' in str(m.get('content','')) for m in final_req['messages'])
             assert any('repeat blocked' in entry for entry in bridge.toollog)
@@ -1046,8 +1055,8 @@ def run(app,win,bridge,root):
             assert activityPhases[-1]==('','')
             assert final['metrics']['coverage']['bytes']==20013
             assert final['metrics']['coverage']['sections']>1
-            assert 'synthesis' in server.requests[-1]['messages'][-1]['content']
-            assert any('Final marker.' in r['messages'][-1]['content'] for r in server.requests)
+            assert 'synthesis' in server.requests[-1]['messages'][-2]['content']
+            assert any('Final marker.' in str(r['messages'][:-1]) for r in server.requests)
             shot("analysis-result")
             print("PASS · paged source inspection, whole document, stop and resume",flush=True)
             # Fresh project, ordinary composer, no explicit source ID or disk copy.
@@ -1083,10 +1092,10 @@ def run(app,win,bridge,root):
             assert len(server.requests)==before+1
             sent=server.requests[-1]
             assert 'tools' not in sent and sent['messages']==server.counted
-            turn=sent['messages'][-1]['content']
-            assert turn.startswith(question) and 'Complete current project source' in turn
-            refs=json.loads(turn.split('inside)\n',1)[1].rsplit('\nEND REFERENCES',1)[0])
-            assert refs==[dict(filename=fixture.name,content=raw.decode())]
+            assert sent['messages'][-1]==dict(role='user',content=question)
+            ref=json.loads(sent['messages'][-2]['content'])
+            assert ref['stage']=='whole' and ref['coverage']=='full'
+            assert ref['items']==[dict(name=fixture.name,text=raw.decode())]
             coverage=final['metrics']['coverage']
             assert coverage==dict(bytes=18071,total=18071,sections=1,rounds=0,sha256=hashlib.sha256(raw).hexdigest())
             assert server.last_input+sent['max_tokens']<8192 and sent['max_tokens']==1024
@@ -1157,9 +1166,10 @@ def run(app,win,bridge,root):
             question="Read this file."
             composer.setProperty("text",question)
             shot("hotfix-attachment")
-            turn=ordinary_turn(question)
-            refs=json.loads(turn.split('inside)\n',1)[1].split('\nEND REFERENCES',1)[0])
-            assert refs==[dict(filename='report',content=content)]
+            assert ordinary_turn(question)==question
+            refs=[json.loads(m['content']) for m in server.requests[-1]['messages'][:-1]
+                  if m['role']=='user' and '"type":"attachment"' in m['content']]
+            assert refs[-1]['items']==[dict(name='report',text=content,size=len(content.encode()))]
             print("PASS · report dropped into composer, exact UTF-8 and CRLF received by mock",
                   len(content.encode()),"bytes",flush=True)
             check_workspace()

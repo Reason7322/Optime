@@ -454,7 +454,7 @@ class Bridge(QObject):
                 else:
                     session=toolflow.Session(access,self.cancel,
                         partial(self.lib.search_conversations,scope=self.pid),
-                        memories=memtools.execute) if extra else None
+                        memories=memtools.execute,user_text=l.user_evidence(self.cid,self.mid)) if extra else None
                     threading.Thread(target=self.generate,args=(cfg,payload,self.cancel,session),daemon=True).start()
             elif op=='export':
                 l.export(self.cid,value)
@@ -544,6 +544,9 @@ class Bridge(QObject):
             final=False
             while True:
                 self.activity.emit('processing','Processing prompt')
+                if final:
+                    payload.pop('tools',None)
+                    payload['messages'].append(dict(role='user',content='Optime · '+toolflow.FINAL_NOTE))
                 stats=metrics.preflight(url,payload,cfg,cancel)
                 self.measurement.emit(stats.copy())
                 if stats['capacity'] and stats['input']+stats['reserve']>=stats['capacity']:
@@ -554,10 +557,6 @@ class Bridge(QObject):
                     payload['timings_per_token']=True
                 if meter is None:
                     meter=metrics.Meter(stats)
-                if final:
-                    # No more tools are offered; the model must answer from evidence.
-                    payload.pop('tools',None)
-                    payload['messages'].append(dict(role='user',content=toolflow.FINAL_NOTE))
                 calls=toolflow.Calls() if session else None
                 round_answer=''
                 state=''

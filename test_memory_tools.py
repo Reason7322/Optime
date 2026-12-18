@@ -423,6 +423,7 @@ class StructuredEvidenceErrors(unittest.TestCase):
 
     def respond(self, calls, user='I really  like this feature.'):
         messages = [dict(role='system', content='s'), dict(role='user', content=user)]
+        self.session.user_text=user
         self.session.respond(messages, calls, '')
         return json.loads(messages[-1]['content'])
 
@@ -451,6 +452,7 @@ class StructuredEvidenceErrors(unittest.TestCase):
             dict(role='assistant', content='I really like this feature. (assistant)'),
             dict(role='user', content='A different question entirely.'),
         ]
+        self.session.user_text=messages[-1]['content']
         self.session.respond(messages, [call('save_memory', dict(
             topic='feature', fact='I really like this feature', basis='user_stated',
             quote='I really like this feature'))], '')
@@ -477,6 +479,7 @@ class SessionWiring(unittest.TestCase):
 
     def respond(self, calls, user='I prefer metric units.'):
         messages = [dict(role='system', content='s'), dict(role='user', content=user)]
+        self.session.user_text=user
         self.session.respond(messages, calls, '')
         return json.loads(messages[-1]['content'])
 

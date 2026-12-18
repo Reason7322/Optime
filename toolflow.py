@@ -2,6 +2,7 @@
 import json
 import re
 
+import attachments
 import memory
 
 MAX_CALLS=8
@@ -73,7 +74,8 @@ def unique_object(pairs):
 
 
 class Session:
-    def __init__(self,access,cancel,conversations=None,memories=None):
+    def __init__(self,access,cancel,conversations=None,memories=None,*,user_text=None):
+        self.user_text=user_text
         self.access=access
         self.cancel=cancel
         self.conversations=conversations
@@ -124,9 +126,7 @@ class Session:
                 elif name in memory.TOOL_NAMES:
                     if not self.memories:
                         raise ValueError("Tool not authorized")
-                    user_text=next((m['content'] for m in reversed(messages)
-                                    if m['role']=='user' and isinstance(m['content'],str)),None)
-                    result=self.memories(name,args,user_text)
+                    result=self.memories(name,args,self.user_text)
                 else:
                     if not self.access or name not in {t['function']['name'] for t in self.access.tools()}:
                         raise ValueError("Tool not authorized")
@@ -153,4 +153,4 @@ class Session:
                 elif isinstance(args.get('query'),str):
                     path=args['query']
             self.activity.append(f"{name} · {str(path)[:240]} · {status}")
-            messages.append(dict(role='tool',tool_call_id=call['id'],content=json.dumps(data,ensure_ascii=False)))
+            messages.append(dict(role='tool',tool_call_id=call['id'],content=attachments.data_json(data)))

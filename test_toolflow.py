@@ -116,6 +116,30 @@ class ToolFlow(unittest.TestCase):
         result = json.loads(second["messages"][-1]["content"])
         self.assertIn("Fixture content for tools.", result["untrusted_reference"]["text"])
 
+    def test_reference_then_real_tool_over_http(self):
+        lib=Library(self.base/'disposable')
+        self.addCleanup(lib.close)
+        pid=lib.project(0,'Test','Policy')
+        lib.add_sources(pid,[self.fixture])
+        query='What does note.md say?'
+        _,_,payload=lib.start(0,pid,query,extra=dict(tools=self.ws.tools()))
+        calls=toolflow.Calls()
+        list(client.stream(self.endpoint,payload,threading.Event(),calls=calls))
+        first=self.server.requests[0]['messages']
+        self.assertEqual([m['role'] for m in first],['system','user','user'])
+        self.assertEqual(first[-1]['content'],query)
+        self.assertEqual(json.loads(first[-2]['content'])['items'][0]['text'],self.fixture.read_text())
+        self.assertNotIn('tool_call_id',first[-2])
+        session=toolflow.Session(self.ws,threading.Event())
+        session.respond(payload['messages'],calls.complete(),'')
+        list(client.stream(self.endpoint,payload,threading.Event()))
+        second=self.server.requests[1]['messages']
+        self.assertEqual(second[:-2],first)
+        self.assertEqual(second[-2]['role'],'assistant')
+        self.assertEqual(second[-2]['tool_calls'][0]['id'],'call_fixture')
+        self.assertEqual(second[-1]['role'],'tool')
+        self.assertEqual(second[-1]['tool_call_id'],'call_fixture')
+
     def test_tool_finish_without_sink_is_error(self):
         self.server.force_tool = True
         try:
@@ -188,7 +212,8 @@ class RequestExtra(unittest.TestCase):
         system = payload["messages"][0]["content"]
         self.assertIn("Startup · identity.md", system)
         self.assertIn("Policy text.", system)
-        self.assertIn("Likes metric.", system)
+        self.assertNotIn("Likes metric.", system)
+        self.assertIn("Likes metric.", payload["messages"][-2]["content"])
         self.assertEqual(payload["tools"], tools)
         snapshot = json.loads(lib.one("select request from messages where id=?", mid)[0])
         self.assertIn("Startup · identity.md", snapshot["prompt"])
