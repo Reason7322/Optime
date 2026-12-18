@@ -15,6 +15,10 @@ Popup {
     focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
     background: Rectangle { radius: win.t.radius*1.4; color: win.t.dialog; border.color: win.t.border; border.width: win.t.line }
+    function selectModel(modelId) {
+        // The settings change rebuilds the delegate list synchronously.
+        if (api.act("selectModel",{value:modelId})) menu.close()
+    }
     function openFrom(item) {
         source=item
         options=api.model_options()
@@ -53,7 +57,7 @@ Popup {
                 selected: modelData.selected
                 text: modelData.name+(modelData.selected ? "  ✓" : modelData.loaded ? "" : "  · not running")
                 hint: modelData.selected ? "Current model" : "Use "+modelData.name
-                onClicked: { if (api.act("selectModel",{value:modelData.id})) menu.close() }
+                onClicked: menu.selectModel(modelData.id)
             }
             Caption { visible: menu.options.length===0; text: "No models found yet"; color: win.t.muted }
         }

@@ -260,6 +260,12 @@ def run(app,win,bridge,root):
         click(chat)
         assert bridge.cid==cid
         rail=item("sidebar")
+        header=item('conversationHeader')
+        assert not win.findChild(QObject,'chatOptions')
+        hints=[child.property('hint') for child in header.childItems()]
+        assert not {'Current instructions','Options','New chat'}.intersection(hints)
+        assert item('models').isVisible() and item('context').isVisible()
+        assert header.height()<=item('models').height()+1
         main=item("mainArea")
         menu=item("optionsMenu")
 
@@ -337,8 +343,7 @@ def run(app,win,bridge,root):
         click(dots)
         wait(80)
         assert menu.property('visible')
-        for action in ('renameChat','move','exportChat','deleteChat','projectSources',
-                       'menuInstructions','menuMemory','menuSettings'):
+        for action in ('renameChat','move','exportChat','deleteChat'):
             choice=item(action)
             bottom=choice.mapToScene(QPointF(0,choice.height())).y()
             assert 0<bottom<=win.height() and not choice.property('contentItem').property('truncated'),action
@@ -352,10 +357,13 @@ def run(app,win,bridge,root):
         QTest.mouseClick(win,Qt.RightButton,Qt.NoModifier,target.mapToScene(QPointF(80,16)).toPoint())
         wait(150)
         shot('sidebar-bottom')
-        assert menu.property('visible') and not item('exportChat').isVisible()
-        assert menu.property('y')<target.mapToScene(QPointF(0,0)).y()
-        assert menu.property('y')+menu.property('height')==win.height()-8
-        escape()
+        assert menu.property('visible') and item('exportChat').isVisible()
+        assert menu.property('y')+menu.property('height')<=win.height()-8
+        click('exportChat')
+        dest=root/'other-row.json'
+        item('storagePath').setProperty('text',str(dest))
+        click('storageRun')
+        assert json.loads(dest.read_text())['id']==cid-9 and bridge.cid==cid
         win.resize(1440,900)
         wait(100)
         item(chat).forceActiveFocus()
@@ -387,13 +395,17 @@ def run(app,win,bridge,root):
         item('storagePath').setProperty('text',str(dest))
         click('storageRun')
         assert json.loads(dest.read_text())['title']=='Spring migration'
-        for action,control in [('menuInstructions','editContent'),('menuMemory','memoryDialog'),
-                               ('menuSettings','preferences')]:
-            click(dots)
-            click(action)
-            assert not menu.property('visible') and item(control).property('visible'),action
-            escape()
-        click(dots)
+        click('inspect'+str(mid))
+        assert 'Use metric measurements.' in item('editContent').property('text')
+        escape()
+        click('settings')
+        click('memoryBtn')
+        click('memory')
+        assert item('memoryDialog').property('visible')
+        escape()
+        escape()
+        click('project'+str(pid))
+        click('options-project'+str(pid))
         click("projectSources")
         assert not bridge.cid and bridge.pid==pid and item("projectContext").isVisible()
         click(chat)
@@ -401,16 +413,23 @@ def run(app,win,bridge,root):
         click('move')
         click('dest0')
         assert not bridge.pid and bridge.cid==cid
+        # After moving to global, the row can be below the instantiated viewport.
         QTest.keyClick(win,Qt.Key_K,Qt.ControlModifier)
         wait(100)
         item('sidebarSearch').setProperty('text','Spring migration')
         wait(280)
+        click(dots)
+        click('move')
+        click('dest'+str(pid))
+        assert bridge.pid==pid and lib.one("select project from chats where id=?",cid)[0]==pid
         click(dots)
         click('deleteChat')
         click('confirmRemoval')
         QTest.keyClick(win,Qt.Key_K,Qt.ControlModifier)
         wait(100)
         assert not bridge.cid and not lib.rows('select id from chats where id=?',cid)
+        click('newChat')
+        assert bridge.cid==bridge.pid==0 and item('composer').isVisible()
         print("PASS · sidebar drag 224→492, collapse, resize, both menu sides, zoom, search and chat actions",flush=True)
 
     def check_workspace():
@@ -534,9 +553,141 @@ def run(app,win,bridge,root):
         wait(200)
         print("PASS · wide and narrow workspace, hover, menus, five categories without scrolling, zoom, saved fields",flush=True)
 
+    def check_typography():
+        """Fixed synthetic content for pixel comparisons using real application controls."""
+        from PySide6.QtGui import QFontInfo
+        from PySide6.QtQuick import QQuickWindow
+        from PySide6.QtQml import QQmlExpression, QQmlEngine
+        from PySide6.QtCore import QEventLoop
+        from statistics import median
+        lib=bridge.lib
+        win.resize(2048,1152)
+        win.requestActivate()
+        wait(150)
+        assert bridge.act('theme',dict(value='Dark'))
+        click("newProject")
+        item("projectName").setProperty("text","Field notes")
+        item("projectDescription").setProperty("text","Observations from the Baltic coast")
+        click("saveProject")
+        pid=bridge.pid
+        for title in ("Comparing binoculars","Migration patterns","Spring sightings"):
+            cid,mid,_=lib.start(0,pid,title)
+            lib.finish(mid,"Grey plovers gather by the shore. Watch for bright plumage.\n\n"
+                       "```python\nprint('Glyph spacing: 0123456789')\n```","","complete")
+            lib.change("rename",cid,title)
+        bridge.changed.emit(False)
+        wait(130)
+        # The offscreen GL swapchain may expose only a 100x100 pbuffer.
+        # Render the full tree to a DPR-aware target with the real window clear color.
+        expr=QQmlExpression(QQmlEngine.contextForObject(win),win,
+            """Qt.createQmlObject('import QtQuick; Rectangle { z: -1000; anchors.fill: parent }', contentItem)""")
+        fill=expr.evaluate()[0]
+        fill.setProperty('color',win.color())
+        scale=win.devicePixelRatio()
+        print("render",QQuickWindow.textRenderType(),win.rendererInterface().graphicsApi(),
+              "DPR",scale,"logical DPI",win.screen().logicalDotsPerInch(),flush=True)
+        def frame():
+            result=win.contentItem().grabToImage()
+            loop=QEventLoop()
+            result.ready.connect(loop.quit)
+            timer=QTimer()
+            timer.setSingleShot(True)
+            timer.timeout.connect(loop.quit)
+            timer.start(3000)
+            loop.exec()
+            timer.stop()
+            image=result.image()
+            assert image.width()==round(win.width()*scale),image.size()
+            assert image.pixelColor(100,100).alpha()==image.pixelColor(1000,1000).alpha()==255
+            return image
+        def capture(name,samples):
+            wait(110)
+            image=frame()
+            assert image.save(str(root/(name+'.png')))
+            stack=[win.contentItem()]
+            rows={}
+            while stack:
+                node=stack.pop()
+                if not node.isVisible():
+                    continue
+                stack.extend(node.childItems())
+                if node.metaObject().indexOfProperty('renderType')<0:
+                    continue
+                text=node.property('text')
+                for key,needle in samples.items():
+                    if not text or needle not in text or key in rows or (key=='title' and node.property('font').pixelSize()<25):
+                        continue
+                    font=node.property('font')
+                    point=node.mapToScene(QPointF(0,0))
+                    mode=QQmlExpression(QQmlEngine.contextForObject(node),node,"Number(renderType)").evaluate()[0]
+                    rect=[round(x*scale) for x in (point.x(),point.y(),node.width(),node.height())]
+                    rows[key]=dict(rect=rect,mode=mode,family=QFontInfo(font).family(),
+                        pixels=font.pixelSize(),hint=font.hintingPreference().name,
+                        baseline=node.baselineOffset(),width=node.property('contentWidth'),
+                        height=node.property('contentHeight'),lines=node.property('lineCount'),
+                        truncated=node.property('truncated'))
+                    assert key=='recent' or not rows[key]['truncated'],(key,rows[key])
+                    assert mode==QQuickWindow.textRenderType().value,(key,mode)
+                    if key=='prose':
+                        node.select(0,4)
+                        assert node.property('selectedText')=='Grey'
+                        node.deselect()
+            assert set(rows)==set(samples),(name,rows)
+            (root/(name+'.json')).write_text(json.dumps(rows,indent=2))
+        def escape():
+            QTest.keyClick(win,Qt.Key_Escape)
+            wait(100)
+        for z in (1.0,1.1):
+            win.setProperty("zoom",z)
+            wait(150)
+            prefix=str(z)+'-'
+            capture(prefix+'project',dict(title='Field notes',recent='Grey plovers',button='Edit project'))
+            click('chat'+str(cid))
+            composer=item('composer')
+            composer.setProperty('text','Checking inputs and typography')
+            composer.select(0,8)
+            assert composer.property('selectedText')=='Checking'
+            QTest.keyClick(win,Qt.Key_T)
+            assert composer.property('text').startswith('t inputs')
+            composer.setProperty('text','Checking inputs and typography')
+            composer.deselect()
+            capture(prefix+'chat',dict(sidebar='Migration patterns',prose='Grey plovers',
+                    code='Glyph spacing',composer='Checking inputs',caption='Local models can'))
+            click('options-chat'+str(cid))
+            capture(prefix+'menu',dict(rename='Rename',export='Export conversation'))
+            click('renameChat')
+            capture(prefix+'dialog',dict(field='Spring sightings',save='Save'))
+            escape()
+            click('settings')
+            capture(prefix+'settings',dict(appearance='Appearance',advanced='Advanced'))
+            escape()
+            assert bridge.act('open',dict(id=0,pid=pid))
+            wait(150)
+        # Repeated frame sampling, including readback. A regression signal only.
+        for n in range(14):
+            _,mid,_=lib.start(cid,pid,'Walk down the shore')
+            lib.finish(mid,'Small birds forage along the waterline.','','complete')
+        assert bridge.act('open',dict(id=cid))
+        wait(180)
+        history=item('history')
+        samples=[]
+        for i in range(26):
+            start=time.monotonic()
+            history.setProperty('contentY',history.property('originY')+i*34)
+            frame()
+            if i>=4:
+                samples.append(round(1000*(time.monotonic()-start),2))
+        fill.setParentItem(None)
+        fill.deleteLater()
+        print("PASS · typography, selection, editing and scroll · median ms with readback",median(samples),flush=True)
+
     def check():
         try:
             print("platform",app.platformName(),"DPR",win.devicePixelRatio(),flush=True)
+            if os.environ.get("OPTIME_TYPOGRAPHY_ONLY")=="1":
+                check_typography()
+                app.exit(0)
+                return
             if os.environ.get("OPTIME_SIDEBAR_ONLY")=="1":
                 check_sidebar()
                 app.exit(0)
@@ -608,6 +759,14 @@ def run(app,win,bridge,root):
             shot("models")
             QTest.keyClick(win,Qt.Key_Escape)
             wait(180)
+            bridge.discover(f'http://127.0.0.1:{server.server_port}/v1')
+            for selected in (str(fake.resolve()),'Mock chat'):
+                click('models')
+                assert item("modelMenu").property("visible")
+                index=next(i for i,row in enumerate(bridge.model_options()) if row['id']==selected)
+                click('modelOpt'+str(index))
+                assert bridge.lib.settings()['model']==selected and not item('modelMenu').property('visible')
+            print("PASS · header model selection with disposable IDs",flush=True)
             click("newProject")
             item("projectName").setProperty("text","Astronomy")
             item("projectPrompt").setProperty("text","Use metric units.")
@@ -731,6 +890,7 @@ def run(app,win,bridge,root):
             QTest.keyClick(win,Qt.Key_Escape)
             wait(80)
             click("context")
+            assert item("contextPanel").property("visible") and item("context").property("text")
             shot("context")
             QTest.keyClick(win,Qt.Key_Escape)
             bridge.runtime.idle.start(10)
@@ -813,7 +973,7 @@ def run(app,win,bridge,root):
             print("PASS · memory tools save, label results, propose and user-approved deletion",flush=True)
             assert bridge.act('open',dict(id=memory_chat_cid))
             wait(100)
-            click("chatOptions")
+            click("options-chat"+str(bridge.cid))
             shot("menu")
             click("move")
             shot("move")
@@ -857,18 +1017,18 @@ def run(app,win,bridge,root):
             click("regen"+str(bridge.lib.history(branch)[-1]['id']))
             wait(550)
             assert bridge.cid!=branch and len(bridge.lib.history(original))==4
-            click("chatOptions")
+            click("options-chat"+str(bridge.cid))
             click("move")
             click("dest0")
             assert not bridge.pid and bridge.state()['prompt']==''
             click("project1")
             assert bridge.act('theme',dict(value='LiquidGlass'))
             shot("overview")
-            click("chatOptions")
+            click("options-project"+str(bridge.pid))
             click("projectMenuSettings")
             assert item("projectDialog").property("visible") and not item("preferences").property("visible")
             click("saveProject")
-            click("chatOptions")
+            click("options-project"+str(bridge.pid))
             click("projectSources")
             assert item("source1").isVisible()
             click("removeSource1")
@@ -994,12 +1154,12 @@ def run(app,win,bridge,root):
             click("latest")
             wait(200)
             assert history.property("atYEnd"),[win.property("follow"),bottom,history.property("contentY"),history.property("contentHeight"),history.property("originY")]
-            click("chatOptions")
+            click("options-chat"+str(bridge.cid))
             click("deleteChat")
             shot("confirm-delete")
             click("cancelRemoval")
             assert bridge.cid==disposable
-            click("chatOptions")
+            click("options-chat"+str(bridge.cid))
             click("deleteChat")
             click("confirmRemoval")
             assert not bridge.cid and not bridge.history()

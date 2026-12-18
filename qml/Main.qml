@@ -142,20 +142,15 @@ ApplicationWindow {
     }
     function inspect(text) {
         editor.mid=0; editor.mode="Instructions used"
-        if (text) {
-            const req=JSON.parse(text)
-            content.text=req.model+" · "+req.endpoint+"\n\n"+(req.prompt || "(No system prompt)")+(req.summary ? "\n\nSummary through message "+req.summary.through+"\n"+req.summary.summary : "")
-            if (req.references && req.references.length)
-                content.text+="\n\nOptime · untrusted reference data\n"+req.references.map(r=>
-                    r.type+" · "+r.coverage+" · "+(r.names ? r.names.join(", ") : JSON.stringify(r.items))).join("\n")
-            if (req.document)
-                content.text+="\n\nEntire document requested · "+req.document.name+"\n"+req.document.size+" bytes\nSHA-256 "+req.document.sha
-            if (req.sources && req.sources.length)
-                content.text+="\n\nProject references\n"+req.sources.map(r=>r.name+"\n"+r.text).join("\n\n")
-        } else {
-            editor.mode="Current instructions"
-            content.text=(s.pid ? s.project.name : "Default")+"\n\n"+(s.prompt || "(No system prompt)")
-        }
+        const req=JSON.parse(text)
+        content.text=req.model+" · "+req.endpoint+"\n\n"+(req.prompt || "(No system prompt)")+(req.summary ? "\n\nSummary through message "+req.summary.through+"\n"+req.summary.summary : "")
+        if (req.references && req.references.length)
+            content.text+="\n\nOptime · untrusted reference data\n"+req.references.map(r=>
+                r.type+" · "+r.coverage+" · "+(r.names ? r.names.join(", ") : JSON.stringify(r.items))).join("\n")
+        if (req.document)
+            content.text+="\n\nEntire document requested · "+req.document.name+"\n"+req.document.size+" bytes\nSHA-256 "+req.document.sha
+        if (req.sources && req.sources.length)
+            content.text+="\n\nProject references\n"+req.sources.map(r=>r.name+"\n"+r.text).join("\n\n")
         editor.open()
     }
     readonly property Item sidebarTrigger: options.beside && options.visible ? options.trigger : null
@@ -228,9 +223,9 @@ ApplicationWindow {
         width: parent.width-x; height: parent.height
         RowLayout {
             id: top
+            objectName: "conversationHeader"
             anchors { top: parent.top; left: parent.left; right: parent.right; margins: win.t.gap*1.5 }
             Btn { objectName: "showSidebar"; visible: !win.sidebar; text: "◫"; hint: "Show sidebar"; typeSize: 22*win.zoom; onClicked: win.sidebar=true }
-            Btn { visible: !win.sidebar; text: "✎"; hint: "New chat"; typeSize: 20*win.zoom; onClicked: win.openChat(0,0) }
             Btn {
                 objectName: "models"
                 text: win.s.cfg.name+(win.effortLabel() ? " · "+win.effortLabel() : "")+"  ⌄"
@@ -255,12 +250,6 @@ ApplicationWindow {
                 text: win.s.project.name || ""
                 ink: win.t.muted
                 onClicked: win.openChat(0,win.s.pid)
-            }
-            Btn { visible: !home.visible || main.width>360*win.zoom; text: "ⓘ"; typeSize: 18*win.zoom; hint: "Current instructions"; onClicked: win.inspect("") }
-            Btn {
-                objectName: "chatOptions"; text: "•••"; hint: "Options"; typeSize: 12*win.zoom
-                onClicked: win.context(win.s.cid ? Object.assign({kind:"chat"},win.s.chat) :
-                    win.s.pid ? Object.assign({kind:"project"},win.s.project) : {kind:"new"},this)
             }
         }
         Caption {
@@ -395,7 +384,7 @@ ApplicationWindow {
     ModelMenu { id: modelMenu }
     MemoryPanel { id: memoryPanel }
     ModelsPanel { id: modelsPanel }
-    ContextPanel { id: contextPanel }
+    ContextPanel { id: contextPanel; objectName: "contextPanel" }
     WorkspacePanel { id: workspaceSheet }
     Sheet {
         id: review
@@ -511,9 +500,7 @@ ApplicationWindow {
                     width: parent.width
                     alignLeft: true
                     verticalPadding: 0
-                    // Fit all eight actions before falling back to keyboard-aware scrolling.
-                    implicitHeight: Math.max(win.t.size+8*win.zoom,Math.min(34*win.zoom,
-                        Math.floor((win.height-2*options.margin-2*options.padding-3*options.gap)/8)))
+                    implicitHeight: Math.max(win.t.size+8*win.zoom,34*win.zoom)
                     onClicked: options.close()
                     onVisualFocusChanged: if (visualFocus) {
                         const view=menuScroll.contentItem
@@ -521,36 +508,20 @@ ApplicationWindow {
                         else if (y+height>view.contentY+view.height) view.contentY=y+height-view.height
                     }
                 }
-                component Separator: Item {
-                    width: parent.width
-                    height: options.gap*1.5
-                    Rectangle {
-                        anchors.centerIn: parent
-                        width: parent.width-2*options.gap
-                        height: win.t.line
-                        color: win.t.border
-                    }
-                }
                 Choice { visible: options.d.kind==="composer"; text: "Attach file"; objectName: "attach"; onClicked: attachmentPicker.open() }
                 Choice { visible: options.d.kind==="project"; text: "New chat here"; onClicked: win.openChat(0,options.d.id) }
-                Choice { visible: options.d.kind==="new"; text: "New project"; onClicked: win.editProject({}) }
                 Choice { objectName: "projectMenuSettings"; visible: options.d.kind==="project"; text: "Project settings"; onClicked: win.editProject(options.d) }
                 Choice { visible: options.d.kind==="project"; text: "Delete project"; ink: win.t.danger; onClicked: confirmDelete.open() }
                 Choice { visible: options.d.kind==="chat"; objectName: "renameChat"; text: "Rename"; onClicked: { renameField.text=options.d.title; renameDialog.open() } }
                 Choice { visible: options.d.kind==="chat"; objectName: "move"; text: "Move to project"; onClicked: moveDialog.open() }
-                Choice { visible: options.d.kind==="chat" && options.d.id===win.s.cid; objectName: "exportChat"; text: "Export conversation"; onClicked: files.choose("export") }
+                Choice { visible: options.d.kind==="chat"; objectName: "exportChat"; text: "Export conversation"; onClicked: files.exportChat(options.d) }
                 Choice { visible: options.d.kind==="chat"; objectName: "deleteChat"; text: "Delete chat"; ink: win.t.danger; onClicked: removal.ask(options.d,false) }
-                Separator {}
                 Choice {
                     objectName: "projectSources"
-                    visible: options.d.kind==="project" || (options.d.kind==="chat" && !!options.d.project)
+                    visible: options.d.kind==="project"
                     text: "Sources"
-                    onClicked: if (win.openChat(0,options.d.kind==="project" ? options.d.id : options.d.project)) win.showingSources=true
+                    onClicked: if (win.openChat(0,options.d.id)) win.showingSources=true
                 }
-                Choice { objectName: "menuInstructions"; text: "Current instructions"; onClicked: win.inspect("") }
-                Choice { objectName: "menuMemory"; text: "Memory"; onClicked: memoryPanel.open() }
-                Separator { visible: options.d.kind!=="project" }
-                Choice { objectName: "menuSettings"; visible: options.d.kind!=="project"; text: "App settings"; onClicked: prefs.open() }
             }
         }
     }
@@ -765,7 +736,20 @@ ApplicationWindow {
             onAccepted: path.text=api.localPath(selectedFolder)
         }
         property string op: "backup"
-        function choose(name) { op=name; path.text=""; open() }
+        property var exportTarget: null
+        function exportChat(chat) {
+            exportTarget=chat
+            op="export"
+            path.clear()
+            open()
+        }
+        onClosed: {
+            if (exportTarget) {
+                exportTarget=null
+                op="backup"
+                path.clear()
+            }
+        }
         ColumnLayout {
             width: parent.width
             spacing: win.t.padding
@@ -777,7 +761,7 @@ ApplicationWindow {
                     model: ["backup","restore","import","export"]
                     Btn {
                         required property string modelData
-                        enabled: modelData!=="export" || !!win.s.cid
+                        enabled: modelData!=="export" || !!files.exportTarget || !!win.s.cid
                         text: modelData.charAt(0).toUpperCase()+modelData.slice(1)
                         selected: files.op===modelData
                         onClicked: {files.op=modelData;path.clear()}
@@ -790,7 +774,7 @@ ApplicationWindow {
                 text: ({backup:"Save a new SQLite backup including settings and prompts.",
                     restore:"Restore a trusted LlmUi backup into an empty library. This replaces preferences.",
                     import:"Read Codex JSONL, gzip, zstd, a threads index or an archive folder. Imported chats are read-only.",
-                    export:"Save this conversation as JSON including historical prompts."})[files.op]
+                    export:"Save “"+(files.exportTarget?.title || win.s.chat.title || "this conversation")+"” as JSON including historical prompts."})[files.op]
             }
             RowLayout {
                 Field { id: path; objectName: "storagePath"; Layout.fillWidth: true; placeholderText: "Absolute path" }
@@ -802,7 +786,7 @@ ApplicationWindow {
                 Btn {
                     objectName: "storageRun"; primary: true; text: win.s.importing ? "Importing…" : "Run "+files.op
                     enabled: !!path.text && !win.s.importing
-                    onClicked: if (api.act(files.op,{value:path.text})) files.close()
+                    onClicked: if (api.act(files.op,{id:files.op==="export" ? (files.exportTarget?.id || win.s.cid) : 0,value:path.text})) files.close()
                 }
             }
         }

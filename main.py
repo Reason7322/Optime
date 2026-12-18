@@ -34,6 +34,8 @@ def main():
     parser.add_argument('--smoke',type=Path,help='Run isolated UI checks using a fresh test directory')
     args=parser.parse_args()
     configure_picker()
+    # Static, pixel-sized UI text. Rasterize at the target DPR before creating QML items.
+    QQuickWindow.setTextRenderType(QQuickWindow.TextRenderType.NativeTextRendering)
     QQuickWindow.setDefaultAlphaBuffer(True)
     app=QApplication([sys.argv[0]])
     # The stored application name keeps existing profile directories reachable;

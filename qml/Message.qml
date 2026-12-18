@@ -166,6 +166,7 @@ Column {
             onClicked: message.user ? win.editMessage(message.m) : win.send("",message.m.id)
         }
         Btn {
+            objectName: "inspect"+message.m.id
             visible: !!message.m.request
             text: "ⓘ"; typeSize: 17*win.zoom; hint: "Instructions used"; ink: win.t.muted
             onClicked: win.inspect(message.m.request)

@@ -464,7 +464,7 @@ class Bridge(QObject):
                         web=self.web_access(),user_text=l.user_evidence(self.cid,self.mid)) if extra else None
                     threading.Thread(target=self.generate,args=(cfg,payload,self.cancel,session),daemon=True).start()
             elif op=='export':
-                l.export(self.cid,value)
+                l.export(item or self.cid,value)
                 self.notice.emit("Conversation exported")
             elif op=='backup':
                 l.backup(value)
