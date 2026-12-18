@@ -577,7 +577,7 @@ def run(app,win,bridge,root):
         item("projectDescription").setProperty("text","Observations from the Baltic coast")
         click("saveProject")
         pid=bridge.pid
-        for title in ("Comparing binoculars","Migration patterns","Spring sightings"):
+        for title in ("iiiiiiiiiiiiiiiiiiii", "Comparing binoculars","Migration patterns","Spring sightings"):
             cid,mid,_=lib.start(0,pid,title)
             lib.finish(mid,"Grey plovers gather by the shore. Watch for bright plumage.\n\n"
                        "```python\nprint('Glyph spacing: 0123456789')\n```","","complete")
@@ -658,7 +658,7 @@ def run(app,win,bridge,root):
             assert composer.property('text').startswith('t inputs')
             composer.setProperty('text','Checking inputs and typography')
             composer.deselect()
-            capture(prefix+'chat',dict(sidebar='Migration patterns',prose='Grey plovers',
+            capture(prefix+'chat',dict(sidebar='Migration patterns',stems='iiiiiiiiiiiiiiiiiiii',prose='Grey plovers',
                     code='Glyph spacing',composer='Checking inputs',caption='Local models can'))
             click('options-chat'+str(cid))
             capture(prefix+'menu',dict(rename='Rename',export='Export conversation'))
@@ -670,6 +670,8 @@ def run(app,win,bridge,root):
             escape()
             assert bridge.act('open',dict(id=0,pid=pid))
             wait(150)
+        if os.environ.get('OPTIME_RASTER_PROBE'):
+            return
         # Repeated frame sampling, including readback. A regression signal only.
         for n in range(14):
             _,mid,_=lib.start(cid,pid,'Walk down the shore')
@@ -688,11 +690,190 @@ def run(app,win,bridge,root):
         fill.deleteLater()
         print("PASS · typography, selection, editing and scroll · median ms with readback",median(samples),flush=True)
 
+    def check_experience():
+        from PySide6.QtCore import QPoint,QCoreApplication
+        from PySide6.QtGui import QWheelEvent
+        win.resize(1440,900)
+        win.requestActivate()
+        wait(130)
+        lib=bridge.lib
+        for i in range(30):
+            cid,mid,_=lib.start(0,0,"Field observations from the Baltic coastline "+str(i))
+            lib.finish(mid,"Grey plovers gather by the shore.","","complete")
+            lib.change("rename",cid,"Field observations from the Baltic coastline "+str(i))
+        for i in range(35):
+            cid,mid,_=lib.start(cid,0,"Observation "+str(i))
+            lib.finish(mid,"[Notes](https://example.org) **Spring** on the coast.\n\n```python\nprint('Plovers')\n```","","complete")
+        bridge.changed.emit(False)
+        wait(160)
+        click("chat"+str(cid))
+        wait(250)
+        history=item("history")
+        area=item("conversationScroll")
+        tree=item("sidebarTree")
+        bar=item("sidebarScroll")
+        def point(obj,x=10,y=10):
+            return obj.mapToScene(QPointF(x,y)).toPoint()
+        def wheel(pos,angle,pixels=0):
+            event=QWheelEvent(QPointF(pos),win.mapToGlobal(pos),QPoint(0,pixels),QPoint(0,angle),
+                              Qt.NoButton,Qt.NoModifier,Qt.NoScrollPhase,False)
+            QCoreApplication.sendEvent(win,event)
+            wait(65)
+        assert tree.property("contentHeight")>tree.height()
+        rows=[item("chat"+str(cid-i)) for i in range(6)]
+        positions=[point(r.property("contentItem")) for r in rows]
+        for row in rows[1:]+rows[-2:0:-1]:
+            QTest.mouseMove(win,point(row))
+            wait(30)
+            assert row.property('rowHovered') and rows[0].property('selected')
+            assert row.property('background').property('color')!=rows[0].property('background').property('color')
+            assert positions==[point(r.property("contentItem")) for r in rows]
+            assert point(row,row.width()).x()<=point(bar,0).x()
+        assert bar.property('contentItem').width()>=3
+        shot("hover")
+        wheel(point(rows[2]),-120)
+        shot("scrolling-sidebar")
+        wait(450)
+        assert tree.property('contentY')>tree.property('originY')
+        shot("gutter")
+        def active():
+            return item("scrollAnchor").isVisible()
+        def middle(pos):
+            QTest.mouseMove(win,pos)
+            QTest.mouseClick(win,Qt.MiddleButton,Qt.NoModifier,pos)
+            wait(65)
+        def y():
+            return history.property("contentY")
+        middle(point(area,30,area.height()/2))
+        assert active()
+        middle(point(item("composer")))
+        assert not active()
+        middle(point(item("inspect"+str(mid))))
+        assert not active(),"button intercepted"
+        stack=[history]
+        targets={}
+        while stack:
+            obj=stack.pop()
+            if not obj.isVisible():
+                continue
+            stack.extend(obj.childItems())
+            if obj.property("readOnly") and history.contains(history.mapFromScene(point(obj))):
+                for part in ("Spring","Plovers","Observation"):
+                    if part in str(obj.property("text")):
+                        targets[part]=point(obj,70 if part=="Spring" else 10)
+                        if part=="Spring":
+                            link=point(obj)
+                            linked=obj
+        assert len(targets)==3,targets
+        # Production Markdown strips anchors. Exercise a real rich-text hit target locally.
+        markup=linked.property("text")
+        linked.setProperty("text",markup.replace("Notes",'<a href="https://example.org">Notes</a>'))
+        wait(60)
+        middle(link)
+        assert not active(),"link intercepted"
+        linked.setProperty("text",markup)
+        for name,pos in targets.items():
+            middle(pos)
+            assert active(),name
+            middle(pos)
+            assert not active()
+        anchor=point(history,30,targets['Observation'].y()-point(history,0,0).y())
+        middle(anchor)
+        assert active()
+        QTest.keyClick(win,Qt.Key_Escape)
+        # Keep the speed probe away from buttons as rows move past it.
+        anchor=point(area,90,area.height()/2)
+        assert history.property("atYEnd")
+        middle(anchor)
+        assert active()
+        start=y()
+        QTest.mouseMove(win,anchor+QPoint(0,140))
+        wait(180)
+        assert y()==start
+        QTest.mouseMove(win,anchor-QPoint(0,50))
+        wait(180)
+        slow=area.property("speed")
+        assert slow<0 and y()<start,(slow,y(),start)
+        QTest.mouseMove(win,anchor-QPoint(0,210))
+        wait(280)
+        assert area.property('speed')<slow*2
+        shot('autoscroll')
+        QTest.mouseMove(win,anchor+QPoint(0,4))
+        wait(80)
+        stop=y()
+        wait(100)
+        assert y()==stop
+        QTest.mouseMove(win,anchor+QPoint(0,100))
+        wait(180)
+        assert y()>stop
+        QTest.keyClick(win,Qt.Key_Escape)
+        assert not active()
+        middle(anchor)
+        QTest.mouseClick(win,Qt.LeftButton,Qt.NoModifier,anchor)
+        assert not active()
+        start=y()
+        wheel(anchor,15)
+        small=start-y()
+        assert 0<small<15,small
+        start=y()
+        wheel(anchor,120,7)
+        assert abs(start-y()-7)<0.1
+        click('settings')
+        for name in ('wheelSpeed','sensitivitySpeed'):
+            item(name).forceActiveFocus()
+            for _ in range(20):
+                QTest.keyClick(win,Qt.Key_Right)
+        shot('scroll-settings')
+        QTest.keyClick(win,Qt.Key_Escape)
+        wait(100)
+        start=y()
+        wheel(anchor,15)
+        assert abs(start-y()-2*small)<0.2
+        middle(anchor)
+        QTest.mouseMove(win,anchor-QPoint(0,50))
+        wait(80)
+        assert active() and abs(area.property("speed")-slow*2)<0.2,(active(),area.property("speed"),slow)
+        QTest.keyClick(win,Qt.Key_Escape)
+        history.forceActiveFocus()
+        QTest.keyClick(win,Qt.Key_Home)
+        wait(150)
+        assert history.property("atYBeginning")
+        middle(anchor)
+        QTest.mouseMove(win,anchor-QPoint(0,145))
+        wait(120)
+        assert active() and history.property("atYBeginning")
+        assert bridge.act("open",dict(id=cid-1))
+        wait(80)
+        assert not active()
+        for topic,fact in [('communication','I prefer concise replies and metric measurements.'),
+                           ('desktop','I use Fedora and Hyprland with a 1440p display.'),
+                           ('project','My current project tracks seasonal migration along the Baltic coast.'),
+                           ('hobbies','I enjoy birdwatching and field photography.')]:
+            lib.memory.manual(0,topic,fact,'release')
+        click("settings")
+        click("memoryBtn")
+        click("memory")
+        shot("overview")
+        click("memoryDetails")
+        item('memoryTopic').setProperty('text','language')
+        item('memoryFact').setProperty('text','Please write to me in English.')
+        click('memoryProtect')
+        row=bridge.runtime.facts(0)[0]
+        assert row['protected'] and row['topic']=='language'
+        assert bridge.runtime.revisions(0,row['id'])[0]['origin']=='user'
+        click('memoryDetails')
+        assert 'Please write to me in English.' in str(item('memoryDialog').property('summary'))
+        print("PASS · hover, gutter, text, code, buttons, boundaries, speed, dead zone, cancellation and wheel",flush=True)
+
     def check():
         try:
             print("platform",app.platformName(),"DPR",win.devicePixelRatio(),flush=True)
             if os.environ.get("OPTIME_TYPOGRAPHY_ONLY")=="1":
                 check_typography()
+                app.exit(0)
+                return
+            if os.environ.get("OPTIME_EXPERIENCE_ONLY")=="1":
+                check_experience()
                 app.exit(0)
                 return
             if os.environ.get("OPTIME_SIDEBAR_ONLY")=="1":
@@ -925,11 +1106,19 @@ def run(app,win,bridge,root):
             # in a fresh chat so later history calibrations stay intact.
             memory_chat_cid=bridge.cid
             assert bridge.act('open',dict(id=0,pid=bridge.pid))
+            key=bridge.draft_key()
+            bridge.files[key]=[dict(name='draft.txt',size=10,text='private draft fixture')]
             server.memory_mode='save'
             n=len(server.requests)
-            assert bridge.act('send',dict(value='Please remember this: smoke memory tool fact.'))
+            click('settings')
+            click('memoryBtn')
+            click('memory')
+            item('memoryRequest').setProperty('text','Please remember this: smoke memory tool fact.')
+            click('sendMemoryRequest')
             wait(1400)
             assert not bridge.mid and bridge.lib.history(bridge.cid)[-1]['status']=='complete'
+            assert 'private draft fixture' not in str(server.requests[n:])
+            assert bridge.files.pop(key)[0]['name']=='draft.txt'
             assert any(t['function']['name']=='save_memory' for t in server.requests[n]['tools'])
             tool=[m for m in server.requests[n+1]['messages'] if m['role']=='tool']
             envelope=json.loads(tool[0]['content'])['untrusted_reference']
@@ -943,6 +1132,10 @@ def run(app,win,bridge,root):
             click("settings")
             click("memoryBtn")
             click("memory")
+            assert not item('memoryDialog').property('advanced')
+            assert 'Smoke memory tool fact.' in str(bridge.runtime.memory_summary(bridge.pid))
+            shot("memory-summary")
+            click("memoryDetails")
             shot("memory-provenance")
             QTest.keyClick(win,Qt.Key_Escape)
             wait(100)
@@ -964,6 +1157,7 @@ def run(app,win,bridge,root):
             click("settings")
             click("memoryBtn")
             click("memory")
+            click("memoryDetails")
             shot("memory-deletion-proposal")
             QTest.keyClick(win,Qt.Key_Escape)
             wait(100)

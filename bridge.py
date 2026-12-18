@@ -443,9 +443,10 @@ class Bridge(QObject):
                 else:
                     key=self.draft_key()
                     extra,access,memtools=self.workspace_request(self.pid,value)
+                    use_draft=not (item or a.get("source") or a.get("memoryRequest"))
                     self.cid,self.mid,payload=l.start(self.cid,self.pid,value,item,
-                        [] if item or a.get('source') else self.files.get(key,[]),extra,int(a.get('source',0)))
-                    if not item and not a.get("source"):
+                        self.files.get(key,[]) if use_draft else [],extra,int(a.get('source',0)))
+                    if use_draft:
                         self.files.pop(key,None)
                     self.filesChanged.emit(self.attached())
                 self.measure({})

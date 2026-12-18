@@ -16,6 +16,7 @@ ScrollView {
         border.color: editor.activeFocus ? win.t.accent : win.t.border
     }
     TextArea {
+        transform: GlyphOffset {}
         id: editor
         textFormat: TextEdit.PlainText
         color: win.t.text

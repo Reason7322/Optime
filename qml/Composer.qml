@@ -44,6 +44,7 @@ Rectangle {
             contentWidth: availableWidth
             clip: true
             TextArea {
+                transform: GlyphOffset {}
                 id: input
                 objectName: "composer"
                 color: win.t.text

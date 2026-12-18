@@ -111,11 +111,13 @@ class ContextFiles:
         self.data=data
         self.error=''
 
-    def startup(self):
+    def startup(self, *, profile_only=False):
         if self.error:
             raise ValueError(self.error)
         sections=[]
         for row in self.data['instructions']:
+            if profile_only and not row['identity']:
+                continue
             try:
                 path=checked(row['path'])
                 # Explicit user selection grants access to this single startup file only.
@@ -125,10 +127,12 @@ class ContextFiles:
                     text=select_sections(text)
                 if not text.strip():
                     raise ValueError("Empty file")
-                sections.append(f"Startup · {path.name}\n{text}")
+                sections.append(text if profile_only else f"Startup · {path.name}\n{text}")
             except Exception as exc:
                 raise ValueError(f"Cannot load {row['path']} · {exc}. Check Settings → Advanced → Filesystem access.") from exc
         framed='\n\n'.join(sections)
+        if profile_only:
+            return framed
         return ("The application supplied the files below automatically as current context. "
                 "They are already in the prompt; do not re-read them with tools.\n\n"+framed)
 

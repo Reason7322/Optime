@@ -24,6 +24,38 @@ class Integration(unittest.TestCase):
         self.addCleanup(lambda:self.lib.close())
         self.api=Bridge(self.lib,self.root/'themes')
 
+    def test_summary_is_scoped_read_only_and_preserves_evidence(self):
+        import memory
+        runtime=self.api.runtime
+        pid=self.lib.project(0,'Test','')
+        self.lib.memory.manual(0,'language','I prefer English','protect')
+        self.lib.memory.manual(pid,'desktop','Fedora 45','release')
+        self.lib.memory.manual(pid,'retired','old','delete')
+        with self.lib.db:
+            memory.write_record(self.lib,pid,'maybe','unconfirmed','uncertain',False,None,'set')
+            mid=memory.write_record(self.lib,pid,'game','May enjoy strategy games','active',
+                                    False,None,'set','model',dict(basis='inferred'))
+        memory.MemoryTools(self.lib,pid).execute('rename_memory',dict(id=mid,topic='games'),[])
+        fixture=self.root/'profile.md'
+        fixture.write_text('# Identity\nEnjoys music\n# Operations\nprivate instructions')
+        self.api.context.data['instructions']=[dict(identity=True,path=str(fixture))]
+        changes=self.lib.db.total_changes
+        summary=runtime.memory_summary(pid)
+        self.assertEqual(summary['sections'],[
+            dict(title='Linux & hardware',body='desktop — Fedora 45'),
+            dict(title='Qwen’s interpretations',body='May enjoy strategy games')])
+        self.assertGreater(summary['updated'],0)
+        self.assertEqual(runtime.memory_summary(0)['sections'],[
+            dict(title='Preferences & communication',body='I prefer English'),
+            dict(title='From your profile',body='Identity\nEnjoys music')])
+        self.assertEqual(runtime.memory_summary(pid),summary)
+        self.assertEqual(self.lib.db.total_changes,changes)
+        before=runtime.memory_revision(pid)
+        self.lib.memory.manual(pid,'desktop','Fedora 46','protect')
+        self.assertGreater(runtime.memory_revision(pid),before)
+        self.assertIn('Fedora 46',str(runtime.memory_summary(pid)))
+        self.assertEqual(runtime.facts(pid)[0]['origin'],'user')
+
     def test_sidebar(self):
         l=self.lib
         a=self.api

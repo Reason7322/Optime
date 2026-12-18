@@ -142,7 +142,19 @@ Rectangle {
             Layout.minimumHeight: 0
             clip: true
             model: win.s.nav
-            ScrollBar.vertical: ScrollBar { width: Math.max(4,5*win.zoom) }
+            readonly property int gutter: Math.round(8*win.zoom)
+            ScrollBar.vertical: ScrollBar {
+                objectName: "sidebarScroll"
+                width: tree.gutter
+                padding: 0
+                horizontalPadding: Math.round(2*win.zoom)
+                contentItem: Rectangle {
+                    implicitWidth: 4*win.zoom
+                    radius: width/2
+                    color: parent.pressed ? win.t.accent : win.t.muted
+                    opacity: parent.size<1 && (parent.active || parent.hovered) ? 0.75 : 0
+                }
+            }
             boundsBehavior: Flickable.StopAtBounds
             delegate: Item {
                 id: row
@@ -154,7 +166,7 @@ Rectangle {
                 readonly property bool nested: chat ? !!d.project && !rail.searching : !project && d.id>0
                 readonly property bool actionable: project || chat
                 readonly property bool menuOpen: win.sidebarTrigger===dots
-                width: tree.width
+                width: tree.width-tree.gutter
                 height: rail.rowHeight+rail.rowGap
                 function showMenu() {
                     if (actionable) win.context(d,dots,true)
@@ -169,7 +181,7 @@ Rectangle {
                     alignLeft: true
                     verticalPadding: 0
                     leftPadding: row.nested ? rail.slotWidth+rail.inset*1.6 : row.project ? rail.slotWidth : rail.inset
-                    rightPadding: row.actionable ? rail.slotWidth+win.t.gap : rail.inset
+                    rightPadding: row.actionable ? rail.slotWidth+2*win.zoom : rail.inset
                     selected: row.project ? win.s.pid===row.d.id && !win.s.cid : row.chat && win.s.cid===row.d.id
                     enabled: row.d.kind!=="label"
                     typeSize: row.project ? win.t.size : win.t.size-win.zoom
@@ -203,11 +215,12 @@ Rectangle {
                     id: dots
                     objectName: "options-"+row.d.kind+row.d.id
                     anchors.right: parent.right
-                    anchors.rightMargin: win.t.gap
                     width: rail.slotWidth
                     height: rail.rowHeight
                     padding: 0
-                    visible: row.actionable && (over.hovered || action.activeFocus || activeFocus || action.selected || row.menuOpen)
+                    ink: action.selected ? win.t.accent : win.t.text
+                    rowHovered: false
+                    visible: row.actionable && (action.rowHovered || action.visualFocus || visualFocus || action.selected)
                     text: "•••"; typeSize: 11*win.zoom
                     hint: "Options for "+action.text
                     onClicked: row.showMenu()

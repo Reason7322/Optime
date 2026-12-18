@@ -19,6 +19,7 @@ Column {
         typeSize: win.t.size-1*win.zoom
     }
     TextEdit {
+        transform: GlyphOffset {}
         visible: thinking.checked
         width: parent.width
         text: message.thought
@@ -55,6 +56,7 @@ Column {
         radius: win.t.radius*1.8
         color: message.user ? win.t.bubble : "transparent"
         TextEdit {
+            transform: GlyphOffset {}
             id: plain
             anchors.centerIn: parent
             width: parent.width-(message.user ? win.t.padding*2.6 : 0)
@@ -104,6 +106,7 @@ Column {
                 clip: true
                 ScrollBar.horizontal: ScrollBar {}
                 TextEdit {
+                    transform: GlyphOffset {}
                     id: formatted
                     width: parent.width
                     text: block.modelData.markup

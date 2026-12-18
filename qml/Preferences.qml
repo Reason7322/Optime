@@ -55,6 +55,28 @@ Sheet {
         wrapMode: Text.Wrap
         color: win.t.muted
     }
+    component Speed: RowLayout {
+        required property string label
+        required property string key
+        Layout.fillWidth: true
+        Caption {
+            Layout.fillWidth: true
+            Layout.maximumWidth: 212*win.zoom
+            text: parent.label
+            wrapMode: Text.Wrap
+        }
+        Slider {
+            id: slider
+            objectName: parent.key+"Speed"
+            Accessible.name: parent.label
+            Layout.fillWidth: true
+            Layout.minimumWidth: 70*win.zoom
+            from: 25; to: 300; stepSize: 5; snapMode: Slider.SnapAlways
+            value: win.scrollSettings[parent.key]
+            onMoved: win.scrollSettings[parent.key]=Math.round(value)
+        }
+        Caption { text: Math.round(slider.value)+"%"; Layout.preferredWidth: 52*win.zoom }
+    }
     component Setting: ColumnLayout {
         property alias label: caption.text
         property alias field: entry
@@ -210,8 +232,27 @@ Sheet {
                             text: "LiquidGlass is unavailable. Using Dark until the Kvantum theme is available."
                         }
                         Rectangle { Layout.fillWidth: true; height: win.t.line; color: win.t.border }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 0
+                            RowLayout {
+                                Caption { text: "Scrolling"; font.weight: Font.Medium; Layout.fillWidth: true }
+                                Btn {
+                                    objectName: "resetScrolling"; text: "Reset"
+                                    hint: "Reset both conversation speeds to 100%"
+                                    onClicked: {
+                                        win.scrollSettings.wheel=100
+                                        win.scrollSettings.sensitivity=100
+                                    }
+                                }
+                            }
+                            Speed { label: "Mouse wheel"; key: "wheel" }
+                            Speed { label: "Middle-click sensitivity"; key: "sensitivity" }
+                        }
+                        Rectangle { Layout.fillWidth: true; height: win.t.line; color: win.t.border }
                         Caption { text: "Custom themes" }
                         TextEdit {
+                            transform: GlyphOffset {}
                             Layout.fillWidth: true
                             readOnly: true; selectByMouse: true; wrapMode: TextEdit.Wrap
                             color: win.t.muted; font.pixelSize: win.t.size-win.zoom
@@ -243,8 +284,8 @@ Sheet {
                         Layout.fillWidth: true
                         spacing: win.t.padding
                         Caption { text: win.s.cfg.memory==="on" ? "Automatic memory is on" : "Automatic memory is off"; Layout.fillWidth: true; wrapMode: Text.Wrap }
-                        LabelText { text: "Review saved facts, protect a preference or turn automatic updates on or off." }
-                        Btn { objectName: "memory"; text: "Manage memory"; primary: true; onClicked: win.memories.open() }
+                        LabelText { text: "Read your memory summary or ask Qwen to make a correction. Open Advanced for individual records and history." }
+                        Btn { objectName: "memory"; text: "View memory summary"; primary: true; onClicked: win.memories.open() }
                     }
                     ColumnLayout {
                         visible: panel.page===3

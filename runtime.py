@@ -1,6 +1,7 @@
 """Qt coordination for optional local model ownership and idle memory maintenance."""
 import json
 import threading
+import re
 from PySide6.QtCore import QObject, Signal, Slot, QTimer
 
 import client
@@ -54,7 +55,56 @@ class Runtime(QObject):
 
     @Slot(int,result='QVariantList')
     def facts(self,scope):
-        return [r for r in self.lib.memory.rows(scope) if r['status']!='deleted']
+        return self.lib.rows("""select m.*,r.origin,r.detail from memories m
+            left join (select mid,max(id) as rid from revisions
+                       where scope=? and reason!='rename' group by mid) latest on latest.mid=m.id
+            left join revisions r on r.id=latest.rid
+            where m.scope=? and m.status!='deleted' order by m.updated desc""",scope,scope)
+
+    @Slot(int,result=str)
+    def memory_issue(self,scope):
+        row=self.lib.run("""select mid,reason from memory_issues join pending using(mid)
+                            where scope=? order by updated desc limit 1""",(scope,)).fetchone()
+        return f"Message {row[0]} · {row[1]}" if row else ''
+
+    @Slot(int,result=int)
+    def memory_revision(self,scope):
+        return self.lib.memory.revision(scope)
+
+    @Slot(int,result='QVariantMap')
+    def memory_summary(self,scope):
+        """Group saved wording on demand. No model calls, writes or chat history."""
+        topics=[
+            ('Preferences & communication', r'prefer|communication|tone|response|reply|style|language|dislike'),
+            ('Linux & hardware', r'linux|fedora|hyprland|wayland|desktop|hardware|gpu|cpu|monitor|keyboard|laptop'),
+            ('Games & interests', r'gam(e|ing)|hobb|sport|music|book|film|elden ring'),
+            ('Projects & engineering', r'project|engineering|optime|forge|code|coding|programming|developer|repository'),
+        ]
+        groups={name:[] for name in ['Overview',*(name for name,_ in topics),"Qwen’s interpretations"]}
+        latest=0
+        for row in self.facts(scope):
+            if row['status']!='active':
+                continue
+            latest=max(latest,row['updated'] or 0)
+            fact=row['fact'].strip()
+            group=next((name for value in (row['topic'],fact) for name,pattern in topics
+                        if re.search(pattern,value,re.I)), 'Overview')
+            if json.loads(row['detail'] or '{}').get('basis')=='inferred':
+                group="Qwen’s interpretations"
+            # Retain the subject of terse values such as “Fedora 45”.
+            if (len(fact.split())<4 and row['topic'].casefold() not in fact.casefold()
+                    and not re.match(r"^(I|you|we|Reason)\b",fact,re.I)):
+                fact=row['topic'].replace('_',' ')+' — '+fact
+            groups[group].append(fact)
+        if scope==0:
+            try:
+                profile=self.bridge.context.startup(profile_only=True)
+            except ValueError:
+                profile=''
+            if profile:
+                groups['From your profile']=[re.sub(r'^#{1,6}\s+', '',profile,flags=re.M)]
+        return dict(updated=latest,sections=[dict(title=k,body='\n\n'.join(v))
+                                            for k,v in groups.items() if v])
 
     @Slot(int,int,result='QVariantList')
     def revisions(self,scope,mid):

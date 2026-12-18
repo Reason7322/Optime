@@ -42,6 +42,27 @@ def probe(phase, root):
                     QTest.qWait(80)
                     QTest.mouseRelease(win, Qt.LeftButton, Qt.NoModifier, QPoint(410, 240))
                 assert rail.width() == 410, rail.width()
+                def click(name):
+                    obj=win.findChild(QObject,name)
+                    QTest.mouseClick(win,Qt.LeftButton,Qt.NoModifier,
+                                     obj.mapToScene(obj.boundingRect().center()).toPoint())
+                    QTest.qWait(120)
+                click('settings')
+                wheel=win.findChild(QObject,'wheelSpeed')
+                sensitivity=win.findChild(QObject,'sensitivitySpeed')
+                def speeds():
+                    return wheel.property('value'),sensitivity.property('value')
+                if phase=='drag':
+                    assert speeds()==(100,100),speeds()
+                    for obj,key in [(wheel,Qt.Key_Left),(sensitivity,Qt.Key_Right)]:
+                        obj.forceActiveFocus()
+                        for _ in range(45):
+                            QTest.keyClick(win,key)
+                    QTest.qWait(650)
+                assert speeds()==(25,300),(phase,speeds())
+                if phase=='restore':
+                    click('resetScrolling')
+                    assert speeds()==(100,100),speeds()
             except Exception:
                 traceback.print_exc()
                 self.exit(1)

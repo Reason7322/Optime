@@ -2,12 +2,21 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import QtQuick.Dialogs
+import QtCore
 ApplicationWindow {
     id: win
     width: 1180; height: 800
     minimumWidth: 480; minimumHeight: 470
     visible: true
     title: s.cid ? s.chat.title+" · Optime" : "Optime"
+    Settings {
+        id: scrollingPrefs
+        location: api.geometryFile()
+        category: "scrolling"
+        property int wheel: 100
+        property int sensitivity: 100
+    }
+    property alias scrollSettings: scrollingPrefs
     property var s: api.state()
     property real zoom: 1
     property var t: zoomed(s.palette)
@@ -118,6 +127,15 @@ ApplicationWindow {
         return true
     }
     function bottom() { timeline.forceLayout(); timeline.positionViewAtEnd() }
+    function requestMemory(body,pid) {
+        if (!openChat(0,pid)) return false
+        // Keep the new-chat draft and its attachments separate from this request.
+        if (!api.act("send",{value:body,memoryRequest:true})) return false
+        box.input.clear()
+        follow=true
+        Qt.callLater(bottom)
+        return true
+    }
     function send(body,id) {
         let old=key()
         if (!api.act("send",{id:id,value:body})) return false
@@ -361,15 +379,10 @@ ApplicationWindow {
             onMovementEnded: win.follow=atYEnd
             onContentHeightChanged: if (win.follow && visible) Qt.callLater(win.bottom)
         }
-        MouseArea {
-            anchors.fill: timeline
-            visible: timeline.visible
-            acceptedButtons: Qt.NoButton
-            onWheel: wheel => {
-                // Some touchpads supply pixel deltas without wheel ticks.
-                wheel.accepted=wheel.pixelDelta.y!==0 && wheel.angleDelta.y===0
-                if (wheel.accepted) timeline.scrollBy(-wheel.pixelDelta.y)
-            }
+        ConversationScroll {
+            view: timeline
+            wheelSpeed: scrollingPrefs.wheel
+            sensitivity: scrollingPrefs.sensitivity
         }
         Btn {
             objectName: "latest"
@@ -406,6 +419,7 @@ ApplicationWindow {
                 Layout.preferredHeight: Math.min(350*win.zoom,win.height*0.45)
                 clip: true
                 TextArea {
+                    transform: GlyphOffset {}
                     id: toolDetail
                     objectName: "toolPreview"
                     textFormat: TextEdit.PlainText
@@ -477,6 +491,7 @@ ApplicationWindow {
         onTriggerChanged: if (!trigger && visible) close()
         TextMetrics {
             id: measure
+            font.hintingPreference: Font.PreferFullHinting
             font.family: win.t.font
             font.pixelSize: win.t.size
             text: "Export conversation"
@@ -754,7 +769,11 @@ ApplicationWindow {
             width: parent.width
             spacing: win.t.padding
             Caption { text: "Library & backups"; font.pixelSize: win.t.size+4*win.zoom }
-            TextEdit { text: win.s.library; color: win.t.muted; readOnly: true; selectByMouse: true; wrapMode: TextEdit.Wrap; Layout.fillWidth: true }
+            TextEdit {
+                transform: GlyphOffset {}
+                text: win.s.library; color: win.t.muted; readOnly: true
+                selectByMouse: true; wrapMode: TextEdit.Wrap; Layout.fillWidth: true
+            }
             Flow {
                 Layout.fillWidth: true
                 Repeater {

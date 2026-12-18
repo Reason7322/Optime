@@ -1,11 +1,13 @@
 import QtQuick
 import QtQuick.Controls.Basic
 TextField {
+    transform: GlyphOffset {}
     color: win.t.text
     placeholderTextColor: win.t.muted
     selectionColor: win.t.accent
     selectedTextColor: win.t.onAccent
     font.family: win.t.font
+    font.hintingPreference: Font.PreferFullHinting
     font.pixelSize: win.t.size
     padding: win.t.padding
     selectByMouse: true
