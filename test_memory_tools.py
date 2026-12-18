@@ -316,6 +316,121 @@ class LargeFacts(unittest.TestCase):
         self.assertEqual(self.tools.execute('list_memories', dict())['total'], 40)
 
 
+class SecretFilterAndEvidenceWindow(unittest.TestCase):
+    """Benign auth prose stays eligible; genuine secret patterns stay rejected.
+
+    Verdict recorded here for the reported defects: quote outcomes are a pure
+    function of (fact, quote, conversation state) — 20 fresh identical states
+    yield identical outcomes. The hidden state is the evidence window: the
+    visible branch user turns after the last summary, minus SECRET/PRIVATE
+    turns. Within the window, reach is complete regardless of conversation
+    length; after compaction the window restarts, so quotes from turns before
+    the summary are rejected by design (a summary is not user evidence).
+    """
+
+    JOURNEY = ('I started on Alpha Linux, moved to Beta Linux, then tried Gamma Linux, '
+               'dug a practice machine, and finally landed on Fedora after testing.')
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.lib = library.Library(self.root)
+        self.addCleanup(lambda: self.lib.close())
+        self.pid = self.lib.project(0, 'Test', '')
+
+    def turn(self, body, cid=0):
+        cid, mid, _ = self.lib.start(cid, self.pid, body)
+        self.lib.finish(mid, 'ok', '', 'complete')
+        return cid, mid
+
+    def save(self, cid, mid, topic, fact, quote):
+        tools = memory.MemoryTools(self.lib, self.pid)
+        session = toolflow.Session(None, threading.Event(), memories=tools.execute)
+        session.user_text = self.lib.user_evidence(cid, mid)
+        messages = []
+        session.respond(messages, [call('save_memory', dict(
+            topic=topic, fact=fact, basis='user_stated', quote=quote))], '')
+        return json.loads(messages[-1]['content'])
+
+    def test_benign_auth_prose_accepted_and_secrets_rejected(self):
+        prose = ('My sudo password was broken after the update, so I booted from a '
+                 'USB stick and reset it.')
+        cid, mid = self.turn(prose)
+        result = self.save(cid, mid, 'sudo story', prose, prose)
+        self.assertIn('untrusted_reference', result)
+        self.assertTrue(result['untrusted_reference']['created'])
+        # The turn is evidence-eligible now, not filtered out as a secret.
+        self.assertIn(prose, self.lib.user_evidence(cid, mid))
+        for secret in ['password=hunter2', 'password: hunter2', 'api_key=abc123',
+                       'token: abc123', 'sk-abcdef123456', 'Bearer abc123']:
+            with self.assertRaises(memory.MemoryToolError) as ctx:
+                memory._fact(secret)
+            self.assertEqual(ctx.exception.code, 'sensitive_content')
+            self.assertTrue(memory.SECRET.search(secret))
+        for benign in ['My sudo password was broken.', 'The password prompt kept failing.',
+                       'I reset my sudo password with a recovery key.',
+                       'passwordless login is configured here.']:
+            self.assertFalse(memory.SECRET.search(benign), benign)
+
+    def test_identical_pair_replays_with_one_outcome(self):
+        # The previously failing fact+quote pair replays with identical outcomes
+        # across 20 fresh identical conversation states.
+        outcomes = set()
+        for _ in range(20):
+            tmp = tempfile.TemporaryDirectory()
+            self.addCleanup(tmp.cleanup)
+            lib = library.Library(Path(tmp.name))
+            pid = lib.project(0, 'Replay', '')
+            cid, mid, _ = lib.start(0, pid, self.JOURNEY)
+            lib.finish(mid, 'ok', '', 'complete')
+            tools = memory.MemoryTools(lib, pid)
+            session = toolflow.Session(None, threading.Event(), memories=tools.execute)
+            session.user_text = lib.user_evidence(cid, mid)
+            messages = []
+            session.respond(messages, [call('save_memory', dict(
+                topic='linux journey',
+                fact=('Distro journey: Alpha Linux, Beta Linux, Gamma Linux, '
+                      'a practice machine, then Fedora via coin flip.'),
+                basis='user_stated', quote=self.JOURNEY))], '')
+            outcomes.add(json.dumps(json.loads(messages[-1]['content']), sort_keys=True))
+            lib.close()
+        self.assertEqual(len(outcomes), 1)
+        self.assertIn('"created": true', next(iter(outcomes)))
+
+    def test_evidence_window_reach_and_compaction_verdict(self):
+        # Synthetic long conversation: an early quote is accepted within the
+        # window no matter how many turns follow. After compaction the window
+        # restarts at the summary and the pre-summary quote is rejected by
+        # design — state dependence, not non-determinism, not a reach defect.
+        early = 'I started my Linux journey on Alpha Linux before trying anything else.'
+        cid = mid = 0
+        for i in range(21):
+            cid, mid = self.turn(early if i == 0 else f'Turn {i} of a long computing conversation.', cid)
+        self.assertEqual(len(self.lib.user_evidence(cid, mid)), 21)
+        result = self.save(cid, mid, 'journey', early, early)
+        self.assertTrue(result['untrusted_reference']['created'])
+        self.lib.compact(cid, 'Summary of the early journey discussion.')
+        cid, mid = self.turn('What distro am I on now?', cid)
+        self.assertEqual(len(self.lib.user_evidence(cid, mid)), 1)
+        result = self.save(cid, mid, 'journey after summary', early, early)
+        self.assertEqual(result['error']['code'], 'quote_not_found')
+        self.assertEqual(self.lib.memory.rows(self.pid)[0]['fact'], early)
+
+    def test_live_linux_journey_fact_succeeds_first_try(self):
+        # Acceptance replay: a sample fact, quoted verbatim from
+        # a fresh user message, succeeds on the first attempt.
+        cid, mid = self.turn(self.JOURNEY)
+        fact = ('Linux journey: Alpha Linux, then Beta Linux, then Gamma Linux, '
+                'a practice machine, and finally Fedora after testing.')
+        result = self.save(cid, mid, 'linux journey', fact, self.JOURNEY)
+        self.assertIn('untrusted_reference', result)
+        self.assertTrue(result['untrusted_reference']['created'])
+        row = self.lib.memory.rows(self.pid)[0]
+        self.assertEqual(row['fact'], fact)
+        self.assertEqual(row['status'], 'active')
+
+
 class QuoteEvidence(unittest.TestCase):
     """Quotation evidence tolerates harmless whitespace, not unsupported claims.
 

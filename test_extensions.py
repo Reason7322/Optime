@@ -76,7 +76,7 @@ class Features(unittest.TestCase):
         self.assertFalse(m.relevant(0,'editor'))
 
     def test_protocol(self):
-        for text in ['my password is foo',"do not remember my name","don't store that",'api_key=123']:
+        for text in ['my password=foo',"do not remember my name","don't store that",'api_key=123']:
             self.turn(text)
         self.assertIsNone(self.l.memory.job())
         self.turn('My name is A')

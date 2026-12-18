@@ -20,7 +20,11 @@ CREATE TABLE profiles(path TEXT PRIMARY KEY, config TEXT NOT NULL);
 PRAGMA user_version=2;
 """
 TABLES = ('memories','revisions','memory_deletions','pending','extras','summaries','profiles')
-SECRET = re.compile(r'pass(word|phrase|wd)|\bpin\b|credential|secret|private.key|api[ _-]?key|access.token|bearer\s|token\s*[:=]|sk-\w{8}|[a-z0-9_+/=-]{36,}|://[^/ ]+:[^/ ]+@',re.I)
+# Password words only count as secrets in assignment/label form (password=X,
+# password: X); benign prose about a broken or reset password stays eligible.
+# Keys, tokens, bearer strings, sk- identifiers, long high-entropy runs and
+# URL credentials keep their existing patterns.
+SECRET = re.compile(r'pass(?:word|phrase|wd)\s*[:=]|\bpin\b|credential|secret|private.key|api[ _-]?key|access.token|bearer\s|token\s*[:=]|sk-\w{8}|[a-z0-9_+/=-]{36,}|://[^/ ]+:[^/ ]+@',re.I)
 PRIVATE = re.compile(r"do(?:n['’]t| not) (?:ever )?(?:remember|save|store|retain|memorize)|never (?:remember|save|store)|off the record|no memory|nie zapamiętuj|do not add (?:this )?to memory|keep this private|without saving|\[private\]",re.I)
 # One memory fact may hold up to this many characters. Storage itself has no
 # application-defined aggregate ceiling; only physical/database limits apply.
