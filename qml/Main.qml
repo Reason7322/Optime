@@ -184,6 +184,14 @@ ApplicationWindow {
         function onProgress(body,reason) { win.answer=body; win.thought=reason }
         function onActivity(phase,detail) { win.activityPhase=phase; win.activityText=detail }
         function onNotice(message) { win.notify(message) }
+        function onReviewRequested(token,action,detail) {
+            review.token=token
+            review.titleText=action
+            toolDetail.text=detail
+            toolDetail.cursorPosition=0
+            review.open()
+        }
+        function onReviewEnded(token) { if (review.token===token) review.close() }
         function onToolActivity(activity) { if (workspaceSheet.opened) workspaceSheet.refresh() }
     }
     Shortcut { sequence: "Ctrl+N"; onActivated: win.openChat(0,0) }
@@ -389,6 +397,44 @@ ApplicationWindow {
     ModelsPanel { id: modelsPanel }
     ContextPanel { id: contextPanel }
     WorkspacePanel { id: workspaceSheet }
+    Sheet {
+        id: review
+        objectName: "toolReview"
+        property string token
+        property string titleText
+        panelWidth: 680
+        closePolicy: Popup.CloseOnEscape
+        onClosed: api.decide(token,false)
+        contentItem: ColumnLayout {
+            spacing: win.t.gap
+            Caption { text: review.titleText; font.pixelSize: win.t.size+4*win.zoom }
+            Caption {
+                Layout.fillWidth: true; wrapMode: Text.Wrap; elide: Text.ElideNone
+                text: "Check the exact request below. Deny unexpected changes or disclosure of private data."
+            }
+            ScrollView {
+                Layout.fillWidth: true; Layout.fillHeight: true
+                Layout.preferredHeight: Math.min(350*win.zoom,win.height*0.45)
+                clip: true
+                TextArea {
+                    id: toolDetail
+                    objectName: "toolPreview"
+                    textFormat: TextEdit.PlainText
+                    readOnly: true; selectByMouse: true; wrapMode: TextEdit.WrapAnywhere
+                    color: win.t.text; font.pixelSize: win.t.size
+                    background: Rectangle { color: win.t.surface }
+                }
+            }
+            RowLayout {
+                Item { Layout.fillWidth: true }
+                Btn { objectName: "denyOnce"; text: "Deny"; onClicked: review.close() }
+                Btn {
+                    objectName: "approveOnce"; text: "Allow once"
+                    onClicked: { api.decide(review.token,true); review.close() }
+                }
+            }
+        }
+    }
     property alias modelMenu: modelMenu
     FileDialog {
         id: sourcePicker

@@ -263,7 +263,7 @@ Sheet {
                         visible: panel.page===4
                         Layout.fillWidth: true
                         spacing: panel.compact ? win.t.gap : win.t.padding
-                        Btn { objectName: "workspace"; text: "Filesystem access"; selected: true; onClicked: win.workspacePage.open() }
+                        Btn { objectName: "workspace"; text: "Filesystem and web"; selected: true; onClicked: win.workspacePage.open() }
                         GridLayout {
                             Layout.fillWidth: true
                             columns: form.width>490*win.zoom ? 2 : 1

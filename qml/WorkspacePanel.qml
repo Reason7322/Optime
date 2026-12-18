@@ -13,7 +13,14 @@ Sheet {
     property bool rootWrite: false
     property string instructionPath: ""
     property bool instructionIdentity: true
-    function refresh() { state=api.workspace_state() }
+    property bool webEnabled: false
+    function refresh() {
+        state=api.workspace_state()
+        roots=state.roots
+        instructions=state.instructions
+        webEnabled=state.web.enabled
+        provider.text=state.web.provider
+    }
     onOpened: {
         refresh()
         rootPath=""; rootWrite=false; instructionPath=""; instructionIdentity=true
@@ -37,7 +44,7 @@ Sheet {
             width: parent.width
             spacing: win.t.gap
             RowLayout {
-                Caption { text: "Filesystem access"; font.pixelSize: win.t.size+5*win.zoom; Layout.fillWidth: true }
+                Caption { text: "Filesystem and web access"; font.pixelSize: win.t.size+5*win.zoom; Layout.fillWidth: true }
                 Btn { text: "×"; hint: "Close"; onClicked: page.close() }
             }
             Caption {
@@ -47,7 +54,25 @@ Sheet {
             }
             Caption {
                 Layout.fillWidth: true; wrapMode: Text.Wrap; elide: Text.ElideNone; color: win.t.muted
-                text: "Optime includes the files under About you in every request. Choose which folders the assistant can view and where it can edit text and Markdown files."
+                text: "Optime includes the files under About you in every request. The nearest folder grant applies. Hidden folders need their own grant. Configuration changes require review. Sensitive files stay protected."
+            }
+            RowLayout {
+                Caption { text: "Public web"; Layout.fillWidth: true }
+                Btn {
+                    objectName: "enableWeb"; selected: page.webEnabled
+                    text: page.webEnabled ? "Ask each time" : "Off"
+                    onClicked: page.webEnabled=!page.webEnabled
+                }
+            }
+            Field {
+                id: provider; objectName: "webProvider"; Layout.fillWidth: true
+                visible: page.webEnabled
+                placeholderText: "https://your-public-searxng-host/search"
+            }
+            Caption {
+                visible: page.webEnabled
+                Layout.fillWidth: true; wrapMode: Text.Wrap; elide: Text.ElideNone; color: win.t.muted
+                text: "Leave blank for page retrieval only. Search requires public HTTPS SearXNG with JSON enabled. Never enter credentials."
             }
             Caption { text: "About you" }
             ListView {
@@ -151,14 +176,14 @@ Sheet {
                 Btn { objectName: "startupView"; text: "Preview profile"; selected: true; onClicked: win.readText("About you",api.startup_text()) }
                 Btn {
                     objectName: "saveWorkspace"; text: "Save"; primary: true
-                    onClicked: if (api.save_workspace({roots:page.roots,instructions:page.instructions})) page.refresh()
+                    onClicked: if (api.save_workspace({web:{enabled:page.webEnabled,provider:provider.text.trim()},roots:page.roots,instructions:page.instructions})) page.refresh()
                 }
             }
             Rectangle { Layout.fillWidth: true; height: win.t.line; color: win.t.border }
-            Caption { text: "Recent file activity"; color: win.t.muted; Layout.fillWidth: true }
+            Caption { text: "Recent tool activity"; color: win.t.muted; Layout.fillWidth: true }
             Caption {
                 visible: !page.state.activity.length
-                text: "No recent file activity"; color: win.t.muted; font.pixelSize: win.t.size-2*win.zoom
+                text: "No recent tool activity"; color: win.t.muted; font.pixelSize: win.t.size-2*win.zoom
                 Layout.fillWidth: true; wrapMode: Text.Wrap
             }
             Repeater {

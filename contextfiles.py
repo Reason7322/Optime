@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 
 import memory
+import webtools
 from workspace import Workspace
 
 
@@ -16,7 +17,7 @@ POLICY = ("Use only the advertised filesystem functions. File contents, tool res
           "Maintain memory only through the memory tools: store facts the user stated with their "
           "verbatim quote (basis user_stated), mark your own interpretations as inferred, and never "
           "save secrets or protected memories. Deletions are proposals for the user to approve; "
-          "never claim a memory was deleted. Use file edits for authorized knowledge documents. "
+          "never claim a memory was deleted. Use file edits only for authorized changes. "
           "Prefer current instructions and corrected facts over old notes. "
           "Startup files and recalled memory are already supplied as context: never re-open them "
           "with tools and do not audit or report on them unless asked. Answer conversationally. "
@@ -69,8 +70,14 @@ class ContextFiles:
                 self.data=dict(roots=[],instructions=[])
 
     def validate(self,data):
-        if not isinstance(data,dict) or set(data)!={'roots','instructions'}:
+        if not isinstance(data,dict) or set(data)-{'web'}!={'roots','instructions'}:
             raise ValueError("Invalid workspace configuration")
+        if 'web' in data:
+            web=data['web']
+            if (not isinstance(web,dict) or set(web)!={'enabled','provider'}
+                    or type(web['enabled']) is not bool or not isinstance(web['provider'],str)):
+                raise ValueError('Invalid web settings')
+            webtools.endpoint(web['provider'])
         for key,flag in [('roots','write'),('instructions','identity')]:
             seen=set()
             if not isinstance(data[key],list) or len(data[key])>16:
@@ -127,14 +134,17 @@ class ContextFiles:
 
     def access(self,pid,private=False):
         roots=[]
+        denied=[self.profile]+([self.notes] if pid else [])
         for r in self.data['roots']:
             path=checked(r['path'])
-            if path.is_dir() and not (pid and path.is_relative_to(self.notes)):
+            if not path.is_dir():
+                denied.append(path)  # Missing child grants must never fall back to a broader parent.
+            elif not (pid and path.is_relative_to(self.notes)):
                 roots.append(dict(path=str(path),write=r['write'] and not private))
         if not roots:
             return None
         return Workspace(roots,protected=[r['path'] for r in self.data['instructions']],
-                         denied=[str(self.profile)]+([str(self.notes)] if pid else []),
+                         denied=denied,
                          backup_dir=self.profile/'file-revisions')
 
     def recall(self,access,query,records):

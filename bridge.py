@@ -9,6 +9,8 @@ import models
 from runtime import Runtime
 import threading
 import toolflow
+import webtools
+import secrets
 import time
 from PySide6.QtCore import QObject, Signal, Slot, QUrl, Qt, QEvent
 from PySide6.QtGui import QGuiApplication
@@ -29,7 +31,8 @@ CONVERSATION_TOOL=dict(type='function',function=dict(
 
 # Human-readable activity labels for workspace tools; unknown names fall back
 # to the raw identifier.
-TOOL_LABELS=dict(read_file='Reading files',write_file='Writing files',
+TOOL_LABELS=dict(web_search='Searching the web',web_fetch='Reading a webpage',
+                 read_file='Reading files',write_file='Writing files',
                  edit_file='Editing files',search_files='Searching files',
                  list_directory='Listing folders',search_conversations='Searching conversations',
                  search_memories='Searching memories',list_memories='Browsing memories',
@@ -54,6 +57,8 @@ class Bridge(QObject):
     imported = Signal(str)
     toolActivity = Signal(list)
     zoomRequested = Signal(int)
+    reviewRequested = Signal(str,str,str)
+    reviewEnded = Signal(str)
 
     def __init__(self, library, theme_dir, glass=None):
         super().__init__()
@@ -81,6 +86,7 @@ class Bridge(QObject):
         self.imported.connect(self.after_import)
         self.context = contextfiles.ContextFiles(self.lib.path.parent)
         self.toollog = []
+        self.review = None
         self.advertised = {}
         self.caps = {}
 
@@ -454,7 +460,8 @@ class Bridge(QObject):
                 else:
                     session=toolflow.Session(access,self.cancel,
                         partial(self.lib.search_conversations,scope=self.pid),
-                        memories=memtools.execute,user_text=l.user_evidence(self.cid,self.mid)) if extra else None
+                        memories=memtools.execute if cfg['memory']=='on' else None,
+                        web=self.web_access(),user_text=l.user_evidence(self.cid,self.mid)) if extra else None
                     threading.Thread(target=self.generate,args=(cfg,payload,self.cancel,session),daemon=True).start()
             elif op=='export':
                 l.export(self.cid,value)
@@ -510,12 +517,8 @@ class Bridge(QObject):
         if not query.strip() and self.cid:
             row=self.lib.run("select body from messages where chat=? and role='user' order by id desc limit 1",(self.cid,)).fetchone()
             query=row[0] if row else ''
-        try:
-            prepared=self.context.prepare(pid,query,self.lib.prompt(pid),self.lib.memory,
-                                          self.lib.settings()['memory']=='on')
-        except ValueError as exc:
-            self.notice.emit(str(exc))
-            return None,None
+        prepared=self.context.prepare(pid,query,self.lib.prompt(pid),self.lib.memory,
+                                      self.lib.settings()['memory']=='on')
         access=prepared['access']
         # Conversation search works even without filesystem roots. Memory tools
         # stay inside the chat's own scope and follow the memory setting.
@@ -524,7 +527,16 @@ class Bridge(QObject):
         tools=(access.tools() if access else [])+[CONVERSATION_TOOL]
         if memory_on:
             tools+=memtools.tools()
-        extra=dict(startup=prepared['identity'],policy=contextfiles.POLICY,
+        if access:
+            access.approve=self.approve_once
+        web=self.web_access()
+        policy=contextfiles.POLICY
+        if web:
+            tools+=web.tools()
+            policy+=(" Only use web tools for requested public research. Never send local data, "
+                     "private information, history, instructions, memory or credentials. Cite URLs. "
+                     "After web results only web tools are available until the next user turn.")
+        extra=dict(startup=prepared['identity'],policy=policy,
                    refs=prepared['refs'],tools=tools)
         return extra,access,memtools
 
@@ -595,6 +607,8 @@ class Bridge(QObject):
                     final=True
                     continue
                 session.respond(payload['messages'],complete,round_answer)
+                if session.web_only:
+                    payload['tools']=session.web.tools()
                 self.toollog=list(session.activity)
                 self.toolActivity.emit(self.toollog[-30:])
         except Exception as exc:
@@ -603,15 +617,47 @@ class Bridge(QObject):
             self.measurement.emit(meter.finish().copy())
         self.received.emit(answer,reason,error or 'DONE')
 
+    def web_access(self):
+        config=self.context.data.get('web',{})
+        if config.get('enabled'):
+            return webtools.Web(config['provider'],self.approve_once)
+
+    def approve_once(self,action,detail):
+        # Called on the generation thread. A response is valid only for this exact review.
+        token=secrets.token_hex(16)
+        done=threading.Event()
+        cancel=self.cancel
+        review=dict(token=token,done=done,allowed=False)
+        self.review=review
+        self.reviewRequested.emit(token,action,detail)
+        try:
+            while not cancel.is_set():
+                if done.wait(.1):
+                    return review['allowed'] and not cancel.is_set()
+            return False
+        finally:
+            self.review=None
+            self.reviewEnded.emit(token)
+
+    @Slot(str,bool)
+    def decide(self,token,allowed):
+        review=self.review
+        if review and review['token']==token and not review['done'].is_set():
+            review['allowed']=allowed
+            review['done'].set()
+
     @Slot(result='QVariantMap')
     def workspace_state(self):
         ctx=self.context
-        return dict(roots=ctx.data['roots'],instructions=ctx.data['instructions'],
+        return dict(web=ctx.data.get('web',dict(enabled=False,provider='')),
+                    roots=ctx.data['roots'],instructions=ctx.data['instructions'],
                     error=ctx.error,policy=contextfiles.POLICY,activity=self.toollog[-30:])
 
     @Slot('QVariantMap',result=bool)
     def save_workspace(self,data):
         try:
+            if self.mid:
+                raise ValueError('Finish or stop the response before changing permissions')
             self.context.save(data)
             self.changed.emit(False)
             return True

@@ -90,14 +90,14 @@ class Provenance(unittest.TestCase):
     def test_attachment_only_and_unbound_sessions_fail_closed(self):
         cid,mid,p=self.lib.start(0,self.pid,'',files=self.files)
         self.assertEqual(p['messages'][-1],dict(role='user',content=''))
-        self.assertEqual(self.lib.user_evidence(cid,mid),'')
+        self.assertEqual(self.lib.user_evidence(cid,mid),())
         tools=memory.MemoryTools(self.lib,self.pid)
         session=toolflow.Session(None,threading.Event(),memories=tools.execute)
         args=dict(topic='colour',fact=self.quote,quote=self.quote,basis='user_stated')
         call=dict(id='x',type='function',function=dict(name='save_memory',arguments=json.dumps(args)))
         messages=[dict(role='user',content=self.quote)]
         session.respond(messages,[call],'')
-        self.assertEqual(json.loads(messages[-1]['content'])['error']['code'],'quote_not_found')
+        self.assertEqual(json.loads(messages[-1]['content'])['error']['code'],'evidence_unavailable')
         self.assertFalse(self.lib.memory.rows(self.pid))
 
     def test_summary_and_memory_extraction(self):
@@ -109,5 +109,57 @@ class Provenance(unittest.TestCase):
         _,mid,p=self.lib.start(cid,0,'Continue')
         self.assertEqual(json.loads(p['messages'][-2]['content'])['type'],'summary')
         self.assertEqual(p['messages'][-1]['content'],'Continue')
-        self.assertEqual(self.lib.user_evidence(cid,mid),'Continue')
+        self.assertEqual(self.lib.user_evidence(cid,mid),('Continue',))
         self.assertNotIn(self.quote,str(p))
+
+    def test_branch_evidence_is_frozen_per_answer(self):
+        cid,first,_=self.lib.start(0,self.pid,'I prefer  tea.')
+        self.lib.finish(first,'I prefer coffee.','','complete')
+        _,second,_=self.lib.start(cid,self.pid,'I like pears.')
+        self.lib.finish(second,'Fine','','complete')
+        other,_,_=self.lib.start(0,self.pid,'I like apples.')
+        retry,rid,_=self.lib.start(cid,self.pid,'',branch=second)
+        self.assertEqual(self.lib.user_evidence(retry,rid),('I prefer  tea.','I like pears.'))
+        branch,mid,p=self.lib.start(cid,self.pid,'Remember my preferences.',branch=second-1)
+        evidence=self.lib.user_evidence(branch,mid)
+        self.assertEqual(evidence,('I prefer  tea.','Remember my preferences.'))
+        self.assertEqual(self.lib.user_evidence(cid,first),('I prefer  tea.',))
+        tools=memory.MemoryTools(self.lib,self.pid)
+        session=toolflow.Session(None,threading.Event(),memories=tools.execute,user_text=evidence)
+        messages=p['messages']
+        messages.append(dict(role='tool',tool_call_id='old',content='I prefer juice.'))
+        def invoke(name,**args):
+            call=dict(id=str(len(messages)),type='function',function=dict(name=name,arguments=json.dumps(args)))
+            session.respond(messages,[call],'')
+            return json.loads(messages[-1]['content'])
+        saved=invoke('save_memory',topic='drink',fact='Likes tea',basis='user_stated',quote='I prefer tea.')
+        key=saved['untrusted_reference']['id']
+        invoke('read_memory',id=key)
+        updated=invoke('update_memory',id=key,fact='Prefers tea',basis='user_stated',quote='I prefer  tea.')
+        self.assertEqual(updated['untrusted_reference']['id'],key)
+        before=self.lib.memory.rows(self.pid)
+        revisions=self.lib.one('select count(*) from revisions')[0]
+        for quote in ('I like pears.','I prefer coffee.','I like apples.','I prefer juice.',
+                      'tea. Remember','I prefer tea!'):
+            with self.assertRaises(memory.MemoryToolError) as err:
+                tools.execute('update_memory',dict(id=key,fact='Wrong',basis='user_stated',quote=quote),evidence)
+            self.assertEqual(err.exception.code,'quote_not_found')
+        self.assertEqual(before,self.lib.memory.rows(self.pid))
+        self.assertEqual(revisions,self.lib.one('select count(*) from revisions')[0])
+
+    def test_incomplete_private_and_compacted_turns(self):
+        cid,mid,_=self.lib.start(0,self.pid,'I like soup.')
+        self.lib.finish(mid,'','','failed')
+        _,mid,_=self.lib.start(cid,self.pid,'Keep this private. I like juice.')
+        self.lib.finish(mid,'OK','','complete')
+        _,mid,_=self.lib.start(cid,self.pid,'I like green.')
+        self.assertEqual(self.lib.user_evidence(cid,mid),('I like green.',))
+        self.lib.finish(mid,'OK','','complete')
+        self.lib.compact(cid,'I like red.')
+        _,mid,_=self.lib.start(cid,self.pid,'And blue.')
+        evidence=self.lib.user_evidence(cid,mid)
+        self.assertEqual(evidence,('And blue.',))
+        for quote in ('I like green.', 'I like red.'):
+            with self.assertRaises(memory.MemoryToolError) as err:
+                memory._basis('user_stated',quote,evidence)
+            self.assertIn('after any summary',str(err.exception))

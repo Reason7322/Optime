@@ -398,12 +398,12 @@ TOOL_SCHEMAS=(
        fact=dict(type='string',description='The durable fact to store'),
        basis=dict(type='string',enum=['user_stated','inferred'],
                   description='user_stated for something the user said; inferred for your own interpretation'),
-       quote=dict(type='string',description='Verbatim user words; required when basis is user_stated'))),
+       quote=dict(type='string',description='Required for user_stated. Copy one contiguous passage from one visible non-private user turn in this branch, after any summary.'))),
  ('update_memory','Replace the fact of one existing memory by its stable id.',
   dict(id=dict(type='integer',description='Stable memory id'),
        fact=dict(type='string',description='The corrected durable fact'),
        basis=dict(type='string',enum=['user_stated','inferred']),
-       quote=dict(type='string',description='Verbatim user words; required when basis is user_stated'))),
+       quote=dict(type='string',description='Required for user_stated. Copy one contiguous passage from one visible non-private user turn in this branch, after any summary.'))),
  ('rename_memory','Rename a memory topic without losing its stable id, history or provenance.',
   dict(id=dict(type='integer',description='Stable memory id'),
        topic=dict(type='string',description='The new topic name'))),
@@ -414,7 +414,7 @@ TOOL_SCHEMAS=(
                   description='Stable ids of the records to merge away'),
        fact=dict(type='string',description='Merged fact; omit only when all records already match'),
        basis=dict(type='string',enum=['user_stated','inferred']),
-       quote=dict(type='string',description='Verbatim user words; required when basis is user_stated'))),
+       quote=dict(type='string',description='Required for user_stated. Copy one contiguous passage from one visible non-private user turn in this branch, after any summary.'))),
  ('propose_memory_deletion','Propose deleting one memory. This never removes data: the user must '
   'approve the proposal in Settings → Memory. Protected records cannot be proposed.',
   dict(id=dict(type='integer',description='Stable memory id'),
@@ -462,7 +462,8 @@ def _quote_matches(quote,user_text):
 _RETRY_HINT=("No memory was saved or modified. Retry with an authentic quote "
              "copied verbatim from the user's message.")
 _QUOTE_NOT_FOUND=("The supplied quote does not match a contiguous passage of an eligible "
-    "user message, even after whitespace normalization was applied (runs of spaces "
+    "user message in this branch after any summary (private and sensitive turns excluded), "
+    "even after whitespace normalization was applied (runs of spaces "
     "and tabs, single line breaks, and leading or trailing whitespace are tolerated; "
     "paragraph boundaries are preserved). "+_RETRY_HINT)
 
@@ -478,7 +479,12 @@ def _basis(basis,quote,user_text):
             raise MemoryToolError('invalid_arguments',"quote must be a string")
         if not _normalized_text(quote):
             raise MemoryToolError('empty_quote',"The supplied quote contains no meaningful text. "+_RETRY_HINT)
-        if not _quote_matches(quote,user_text):
+        turns=user_text if isinstance(user_text,tuple) else (user_text,)
+        if not any(isinstance(turn,str) and turn.strip() for turn in turns):
+            raise MemoryToolError('evidence_unavailable',
+                "No eligible user text in the current branch after compaction. Ask the user to restate it. "
+                "No memory was saved or modified.")
+        if not any(_quote_matches(quote,turn) for turn in turns):
             raise MemoryToolError('quote_not_found',_QUOTE_NOT_FOUND)
     return dict(basis=basis,quote=quote if basis=='user_stated' else None)
 

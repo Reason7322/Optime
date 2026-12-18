@@ -310,11 +310,7 @@ class Library(ArchiveWriter):
             through=compact['through']
             messages.append(attachments.reference('summary','partial',compact['summary'],
                                                    through=through))
-        rows=self.rows("""select id,role,body,files from (
-            select m.*,e.files,lead(status) over (order by id) as next_status from messages m
-            left join extras e on e.mid=m.id where chat=? and id>?
-            ) where status='complete' and (role='assistant' or next_status is null or next_status='complete')
-            order by id""",cid,through)
+        rows=self._visible_rows(cid,through)
         references=[]
         for row in rows:
             files=json.loads(row['files'] or '[]')
@@ -329,10 +325,20 @@ class Library(ArchiveWriter):
         references.extend(json.loads(m['content']) for m in context)
         return messages,prompt,dict(compact) if compact else None,references
 
+    def _visible_rows(self,cid,through,before=None):
+        return self.rows("""select id,role,body,files from (
+            select m.*,e.files,lead(status) over (order by id) as next_status from messages m
+            left join extras e on e.mid=m.id where chat=? and id>? and (? is null or id<?)
+            ) where status='complete' and (role='assistant' or next_status is null or next_status='complete')
+            order by id""",cid,through,before,before)
+
     def user_evidence(self,cid,mid):
-        """Freeze the canonical input for this answer before starting tool rounds."""
-        return self.one("""select body from messages where chat=? and id<? and role='user'
-                           order by id desc limit 1""",cid,mid)[0]
+        """Freeze only canonical user turns in this answer's visible branch prefix."""
+        answer=self.one("select request from messages where chat=? and id=? and role='assistant'",cid,mid)
+        summary=json.loads(answer['request']).get('summary')
+        rows=self._visible_rows(cid,summary['through'] if summary else 0,mid)
+        return tuple(row['body'] for row in rows if row['role']=='user' and row['body'].strip()
+                     and not memory.PRIVATE.search(row['body']) and not memory.SECRET.search(row['body']))
 
     def start(self,cid,pid,body,branch=0,files=(),extra=None,source_id=0):
         """Fork a prefix for edits/retries, retaining its attachments and audit metadata."""
