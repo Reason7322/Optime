@@ -130,9 +130,11 @@ sorts around into over under very thing table tables history data""".split())
 def excerpts(db,pid,query):
     """Project-Source excerpts for ordinary chat, gated on real subject overlap.
 
-    A passage is injected only when it contains at least two distinct query terms,
-    or its single matched term occurs in that source's filename. Membership in a
-    project alone never injects content; insufficient relevance injects nothing.
+    Whole-word matching only, and a source must cover at least a third of the
+    query's distinctive terms, be small enough to be single-subject, or be
+    explicitly named in the query, before any passage is considered. Incidental
+    fragments inside larger words and passing mentions of an off-topic document
+    therefore inject nothing; a project may legitimately return zero excerpts.
     """
     if not pid:
         return []
@@ -140,29 +142,46 @@ def excerpts(db,pid,query):
                              if len(t)>=3 and t not in COMMON))[:12]
     if not terms:
         return []
+    patterns={t:re.compile(r'(?<!\w)'+re.escape(t)+r'(?!\w)') for t in terms}
     match='scope:"'+str(int(pid))+'" AND words:('+' OR '.join('"'+t+'"' for t in terms)+')'
     # Bound page reads even when a term occurs throughout a large collection.
     ids=[r[0] for r in db.execute("select rowid from source_search where source_search match ? limit 32",(match,))]
     ids.extend(row[0] for row in db.execute("""select p.id from sources s join source_pages p
         on p.sid=s.id and p.page=0 where s.project=? and ("""+
         ' or '.join('instr(lower(s.name),?)' for _ in terms)+") order by s.id desc limit 8",(pid,*terms)))
-    best={}
+    pages={}
     for rowid in dict.fromkeys(ids):
-        row=db.execute("""select s.id,s.name,p.text,prev.text from source_pages p
+        row=db.execute("""select s.id,s.name,p.text,prev.text,s.size from source_pages p
             join sources s on s.id=p.sid left join source_pages prev on prev.sid=p.sid and prev.page=p.page-1
             where p.id=? and s.project=?""",(rowid,pid)).fetchone()
-        if not row:
+        if row:
+            pages[rowid]=row
+    # First pass: the distinctive terms each source actually covers, whole-word.
+    names={}; sizes={}; matched={}
+    for row in pages.values():
+        sid,name,text,prev,size=row
+        names[sid]=name
+        sizes[sid]=size
+        lowered=((prev or '')[-128:]+text).casefold()
+        hit=matched.setdefault(sid,set())
+        hit.update(t for t in terms if patterns[t].search(lowered))
+    # A short source is one subject; a large source must actually cover the
+    # query's distinctive terms, otherwise the match is incidental.
+    eligible={sid for sid,hit in matched.items()
+              if len(hit)*3>=len(terms) or sizes[sid]<=4096
+              or any(t in names[sid].casefold() for t in terms)}
+    best={}
+    for row in pages.values():
+        sid,name,text,prev,_=row
+        if sid not in eligible:
             continue
-        sid,name,text,prev=row
         text=(prev or '')[-128:]+text
         folded=name.casefold()
         title=sum(t in folded for t in terms)
         for i in range(0,len(text),1100):
             passage=text[i:i+1400]
             lower=passage.casefold()
-            present=[t for t in terms if t in lower]
-            # A distinctive term in the passage, or any term naming this
-            # document, is enough; generic words were filtered out already.
+            present=[t for t in terms if patterns[t].search(lower)]
             if not present and not title:
                 continue
             score=len(present)*2+title

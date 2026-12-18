@@ -234,6 +234,133 @@ Zonic's team played Mirage and Ancient deciders during the playoff run.
         self.assertTrue(self.lib.rows("select mid from analyses"))
         self.assertNotIn('Project source excerpts only',payload['messages'][-1]['content'])
 
+    # Synthetic stand-in for the live counterstrike2.md collision: a document
+    # that genuinely mentions the assistant and hides word fragments inside
+    # larger words ("variable", "four-hour").
+    # Above the small-source threshold, like the real 18KB counterstrike2.md.
+    CS_COLLISION="""# Tactical reference
+Scene split: Zonic should never have left Vitality; the press explains how Falcons broke Vitality's streak.
+Qwen verdict on the rebuild: the team needs more practice.
+Karrigan signed in April, won Cologne, was benched after Singapore's 1-3.
+NiKo inherits the structure; m0NESY's individual quality keeps the playoffs alive at the major.
+The variable player budget and the four-hour media day shaped the roster debate.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+Several transfer reports circulated during the offseason window.
+"""
+
+    def test_source_excerpt_name_collision_and_coverage(self):
+        # The live false positive: an ordinary memory-architecture greeting
+        # matched because the document mentions the assistant and the passage
+        # matcher counted "able"/"our" inside "variable"/"four-hour".
+        cs=self.root/'CsCollision.md'
+        cs.write_text(self.CS_COLLISION)
+        self.lib.add_sources(self.pid,[cs])
+        greeting=('Hello Qwen, with persistent memory you should '
+                  'be able to save details of our discussions.')
+        off_topic=[greeting,
+                   'Describe the memory tool architecture and the tool schemas you would use.',
+                   'Should the memory ID be stable when the topic changes?',
+                   'What does the provenance and audit trail mean for revision history?']
+        cid=0
+        for query in off_topic:
+            cid,mid,payload=self.lib.start(cid,self.pid,query)
+            snapshot=json.loads(self.lib.history(cid)[-1]['request'])
+            self.assertEqual(snapshot['sources'],[],query)
+            self.assertNotIn('Project source excerpts only',payload['messages'][-1]['content'])
+            self.lib.finish(mid,'reply','','complete')
+        # A genuine CS2 question still retrieves relevant material.
+        cid,mid,payload=self.lib.start(cid,self.pid,'What did NiKo and Falcons achieve at the major?')
+        turn=payload['messages'][-1]['content']
+        self.assertIn('Project source excerpts only',turn)
+        excerpt=json.loads(self.lib.history(cid)[-1]['request'])['sources'][0]
+        self.assertEqual(excerpt['name'],'CsCollision.md')
+        self.assertIn('NiKo',excerpt['text'])
+        self.lib.finish(mid,'reply','','complete')
+        # Explicit whole-document analysis is untouched by excerpt gating.
+        cid,mid,payload=self.lib.start(cid,self.pid,'Analyze the entire document CsCollision.md')
+        self.assertTrue(self.lib.rows("select mid from analyses"))
+        self.assertNotIn('Project source excerpts only',payload['messages'][-1]['content'])
+
+    def test_source_excerpt_generic_fragment_collisions(self):
+        # Fragments inside larger words must never count as matches.
+        other=self.root/'collision.md'
+        # Above the small-source threshold: coverage rules must govern here.
+        other.write_text('The variable debate lasted four hours.\n'+('Neutral background field text. '*260))
+        self.lib.add_sources(self.pid,[other])
+        self.assertEqual(self.lib.excerpts(self.pid,'Should the able and our debate be stable?'),[])
+        # A genuine single-subject question about the document still retrieves.
+        hits=self.lib.excerpts(self.pid,'What happened to the debate?')
+        self.assertTrue(hits)
+        self.assertIn('debate',hits[0]['text'])
+
     def test_choose_by_name_without_guessing(self):
         other=self.root/'Other.txt'
         other.write_text('other')
