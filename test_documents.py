@@ -361,6 +361,98 @@ Several transfer reports circulated during the offseason window.
         self.assertTrue(hits)
         self.assertIn('debate',hits[0]['text'])
 
+    CS_REPLAY="""Falcons: NiKo takes over as IGL. Qwen verdict on Zonic: keep the coach."""
+
+    def test_cleanup_snapshot_replay(self):
+        cs=self.root/'counterstrike2.md'
+        cs.write_text('Tournament recap. '*600+'\n'+self.CS_REPLAY)
+        self.lib.add_sources(self.pid,[cs])
+        cid=0
+        for query in ('Please clean up save #4 and #7', 'Who is on our team?',
+                      "Help me understand Optime's memory architecture.",
+                      'Please delete these two obsolete memory entries.',
+                      'Did the whitespace quotation validator work?',
+                      'Qwen, can SQLite save memory revisions?',
+                      'How do I save my team configuration in SQLite?'):
+            cid,mid,payload=self.lib.start(cid,self.pid,query)
+            self.assertEqual([s['name'] for s in json.loads(self.lib.history(cid)[-1]['request'])['sources']],[],query)
+            self.assertNotIn('Project source excerpts only',str(payload))
+            self.lib.finish(mid,'reply','','complete')
+        for query,needle in [("What do you think about NiKo becoming Falcons' IGL?",'takes over as IGL'),
+                             ('What did we conclude about Zonic?','Qwen verdict'),
+                             ('What does counterstrike2.md say?', 'Tournament recap')]:
+            cid,mid,payload=self.lib.start(cid,self.pid,query)
+            turn=payload['messages'][-1]['content']
+            self.assertIn('Project source excerpts only (partial)',turn)
+            self.assertIn(needle,turn)
+            self.lib.finish(mid,'reply','','complete')
+        cid,mid,payload=self.lib.start(cid,self.pid,'Analyze the entire document counterstrike2.md')
+        self.assertTrue(self.lib.rows("select mid from analyses"))
+        self.assertNotIn('Project source excerpts only',str(payload))
+
+    def test_question_subject_matches_leading_label(self):
+        path=self.root/'Orbit notes.md'
+        path.write_text('Planets · sample orbit 47')
+        self.lib.add_sources(self.pid,[path])
+        query='Which planets are closest to the Sun? I prefer metric.'
+        self.assertEqual(self.lib.excerpts(self.pid,query),[dict(name=path.name,text=path.read_text())])
+        self.assertFalse(self.lib.excerpts(self.pid,'Which sample is needed for memory profiling?'))
+
+    def test_competing_sources(self):
+        for name,body in [('counterstrike2.md',self.CS_REPLAY+' Qwen from memory.'),
+                          ('save.md','Qwen can save memory.'),
+                          ('notes.md','The cobalt turbine requires ceramic bearings.'),
+                          ('decoy.md','Cobalt deposits. '+'Background. '*150+'Turbine blades.')]:
+            path=self.root/name
+            path.write_text(body)
+            self.lib.add_sources(self.pid,[path])
+        for query in ('Please clean up save #4 and #7','Qwen, explain SQLite memory architecture.',
+                      'Qwen, memory architecture?', 'Tell me about Qwen and memory.', 'Tell me about Qwen and SQLite.',
+                      'How does the memory quotation validator work?'):
+            self.assertEqual([h['name'] for h in self.lib.excerpts(self.pid,query)],[])
+        hits=self.lib.excerpts(self.pid,'Tell me about the cobalt turbine.')
+        self.assertEqual([h['name'] for h in hits],['notes.md'])
+        self.assertIn('ceramic bearings',hits[0]['text'])
+        for name in ['cobalt-turbine.md','other.md','last.md']:
+            path=self.root/name
+            path.write_text('The cobalt turbine requires maintenance.')
+            self.lib.add_sources(self.pid,[path])
+        hits=self.lib.excerpts(self.pid,'Tell me about the cobalt turbine.')
+        self.assertEqual(len(hits),3)
+        self.assertEqual(hits[0]['name'],'cobalt-turbine.md')
+        named=self.lib.excerpts(self.pid,'What does notes.md say about the cobalt turbine?')
+        self.assertEqual([h['name'] for h in named],['notes.md'])
+
+    def test_excerpt_answer_boundaries(self):
+        for prefix in [1300,documents.PAGE-20]:
+            path=self.root/f'notes{prefix}.md'
+            path.write_text('Prior context. '*(prefix//15)+'\n\n'+
+                            'The cobalt turbine needs a ceramic bearing with a silver seal. '+
+                            'Further detail. '*180)
+            self.lib.add_sources(self.pid,[path])
+        hits=self.lib.excerpts(self.pid,'Tell me about the cobalt turbine.')
+        self.assertEqual(len(hits),2)
+        for hit in hits:
+            text=hit['text']
+            self.assertLessEqual(len(text),1400)
+            self.assertIn('The cobalt turbine needs a ceramic bearing with a silver seal.',text)
+            self.assertTrue(text.endswith('.'))
+            self.assertTrue(text.startswith(('Prior context.', 'The cobalt')))
+
+    def test_excerpt_fence_and_word_fallback(self):
+        block='```python\n'+'value = 1\n'*70+'cobalt = 42\n'+'value = 2\n'*50+'```'
+        text='Context. '*250+'\n'+block+'\n'+'More detail. '*180
+        start=text.index('cobalt')
+        excerpt=documents._passage(text,start,start+6)
+        self.assertIn(block,excerpt)
+        self.assertLessEqual(len(excerpt),1400)
+        text='unbroken '*220+'cobalt turbine '+'fallback '*220
+        start=text.index('cobalt')
+        excerpt=documents._passage(text,start,start+14)
+        self.assertIn('cobalt turbine',excerpt)
+        self.assertTrue(excerpt.startswith('unbroken ') and excerpt.endswith(' fallback'))
+        self.assertLessEqual(len(excerpt),1400)
+
     def test_choose_by_name_without_guessing(self):
         other=self.root/'Other.txt'
         other.write_text('other')
