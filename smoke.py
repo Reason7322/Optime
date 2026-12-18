@@ -322,10 +322,16 @@ def run(app,win,bridge,root):
         click(dots)
         positioned('right')
         shot("sidebar-right")
+        # A completed background title can refresh the entire navigation model.
+        lib.change("rename",cid-1,"Changed title")
+        bridge.changed.emit(False)
+        wait(150)
+        assert menu.property("visible"),"title refresh closed the menu"
         win.resize(850,640)
         positioned('right')
         assert rail.width()==390
         escape()
+        assert item("chat"+str(cid-1)).property("text")=="Changed title"
         win.resize(610,620)
         wait(120)
         assert rail.property('drawer') and rail.width()==492
@@ -738,18 +744,19 @@ def run(app,win,bridge,root):
         shot("gutter")
         def active():
             return item("scrollAnchor").isVisible()
-        def middle(pos):
+        def press(pos):
             QTest.mouseMove(win,pos)
-            QTest.mouseClick(win,Qt.MiddleButton,Qt.NoModifier,pos)
-            wait(65)
+            QTest.mousePress(win,Qt.MiddleButton,Qt.NoModifier,pos)
+            wait(30)
+        def release(pos):
+            QTest.mouseRelease(win,Qt.MiddleButton,Qt.NoModifier,pos)
+            assert not active(),"continued after release"
         def y():
             return history.property("contentY")
-        middle(point(area,30,area.height()/2))
-        assert active()
-        middle(point(item("composer")))
-        assert not active()
-        middle(point(item("inspect"+str(mid))))
-        assert not active(),"button intercepted"
+        for pos in (point(item("composer")),point(item("inspect"+str(mid)))):
+            press(pos)
+            assert not active(),"interactive control intercepted"
+            release(pos)
         stack=[history]
         targets={}
         while stack:
@@ -769,22 +776,17 @@ def run(app,win,bridge,root):
         markup=linked.property("text")
         linked.setProperty("text",markup.replace("Notes",'<a href="https://example.org">Notes</a>'))
         wait(60)
-        middle(link)
+        press(link)
         assert not active(),"link intercepted"
+        release(link)
         linked.setProperty("text",markup)
         for name,pos in targets.items():
-            middle(pos)
+            press(pos)
             assert active(),name
-            middle(pos)
-            assert not active()
-        anchor=point(history,30,targets['Observation'].y()-point(history,0,0).y())
-        middle(anchor)
-        assert active()
-        QTest.keyClick(win,Qt.Key_Escape)
-        # Keep the speed probe away from buttons as rows move past it.
+            release(pos)
         anchor=point(area,90,area.height()/2)
         assert history.property("atYEnd")
-        middle(anchor)
+        press(anchor)
         assert active()
         start=y()
         QTest.mouseMove(win,anchor+QPoint(0,140))
@@ -804,47 +806,70 @@ def run(app,win,bridge,root):
         wait(100)
         assert y()==stop
         QTest.mouseMove(win,anchor+QPoint(0,100))
-        wait(180)
+        wait(120)
         assert y()>stop
         QTest.keyClick(win,Qt.Key_Escape)
         assert not active()
-        middle(anchor)
-        QTest.mouseClick(win,Qt.LeftButton,Qt.NoModifier,anchor)
-        assert not active()
-        start=y()
-        wheel(anchor,15)
-        small=start-y()
-        assert 0<small<15,small
-        start=y()
-        wheel(anchor,120,7)
-        assert abs(start-y()-7)<0.1
-        click('settings')
-        for name in ('wheelSpeed','sensitivitySpeed'):
-            item(name).forceActiveFocus()
-            for _ in range(20):
-                QTest.keyClick(win,Qt.Key_Right)
-        shot('scroll-settings')
-        QTest.keyClick(win,Qt.Key_Escape)
-        wait(100)
-        start=y()
-        wheel(anchor,15)
-        assert abs(start-y()-2*small)<0.2
-        middle(anchor)
-        QTest.mouseMove(win,anchor-QPoint(0,50))
-        wait(80)
-        assert active() and abs(area.property("speed")-slow*2)<0.2,(active(),area.property("speed"),slow)
-        QTest.keyClick(win,Qt.Key_Escape)
+        release(anchor)
+        rates=[]
+        for wheel_pct,hold_pct in [(25,100),(100,25),(300,300),(100,100)]:
+            click('settings')
+            if rates and wheel_pct==hold_pct==100:
+                click('resetScrolling')
+            else:
+                for name,pct in [('wheelSpeed',wheel_pct),('sensitivitySpeed',hold_pct)]:
+                    slider=item(name)
+                    slider.forceActiveFocus()
+                    if pct in (25,300):
+                        handle=slider.property("handle")
+                        start=point(handle,handle.width()/2,handle.height()/2)
+                        end=point(slider,1 if pct==25 else slider.width()-1,slider.height()/2)
+                        QTest.mousePress(win,Qt.LeftButton,Qt.NoModifier,start)
+                        QTest.mouseMove(win,end)
+                        QTest.mouseRelease(win,Qt.LeftButton,Qt.NoModifier,end)
+                        assert slider.property("value")==pct,slider.property("value")
+                    steps=round((pct-slider.property('value'))/5)
+                    for _ in range(abs(steps)):
+                        QTest.keyClick(win,Qt.Key_Right if steps>0 else Qt.Key_Left)
+                    assert slider.property('value')==pct
+            shot('scroll-settings')
+            QTest.keyClick(win,Qt.Key_Escape)
+            wait(100)
+            distances=[]
+            for angle,pixels in [(120,0),(15,0),(120,7),(0,1)]:
+                start=y()
+                wheel(anchor,angle,pixels)
+                distances.append(start-y())
+            press(anchor)
+            assert active()
+            start=y()
+            up=anchor-QPoint(0,80)
+            t=time.monotonic()
+            QTest.mouseMove(win,up)
+            wait(350)
+            rate=(start-y())/(time.monotonic()-t)
+            release(up)
+            stop=y()
+            wait(120)
+            assert y()==stop,"drift after release"
+            print("wheel %, hold %, deltas, held px/s",wheel_pct,hold_pct,distances,round(rate),flush=True)
+            for actual,base in zip(distances,[58.5,58.5/8,7,1]):
+                assert abs(actual-base*wheel_pct/100)<(1.1 if base>50 else 0.1),distances
+            rates.append(rate)
+        assert 0<rates[1]<rates[0]*0.5 and rates[2]>rates[0]*2 and 0.7<rates[3]/rates[0]<1.3,rates
         history.forceActiveFocus()
         QTest.keyClick(win,Qt.Key_Home)
         wait(150)
         assert history.property("atYBeginning")
-        middle(anchor)
+        press(anchor)
         QTest.mouseMove(win,anchor-QPoint(0,145))
         wait(120)
         assert active() and history.property("atYBeginning")
         assert bridge.act("open",dict(id=cid-1))
         wait(80)
         assert not active()
+        release(anchor)
+        lib.memory.manual(0,'notes','Long field observation. '*240,'release')
         for topic,fact in [('communication','I prefer concise replies and metric measurements.'),
                            ('desktop','I use Fedora and Hyprland with a 1440p display.'),
                            ('project','My current project tracks seasonal migration along the Baltic coast.'),
@@ -853,6 +878,26 @@ def run(app,win,bridge,root):
         click("settings")
         click("memoryBtn")
         click("memory")
+        reader=item("summaryReader")
+        request=item("memoryRequest")
+        send=item("sendMemoryRequest")
+        flick=reader.property("contentItem")
+        for w,h,z in [(1440,900,1),(1500,860,1.65),(640,500,1),(480,470,2),(1440,900,1)]:
+            win.resize(w,h)
+            win.setProperty("zoom",z)
+            wait(180)
+            print("summary",w,h,z,reader.height(),point(request),point(send),flush=True)
+            assert 32*z<reader.height()<flick.property("contentHeight")
+            fixed=point(request)
+            assert point(item("summaryPrompt"),0,0).y()-point(reader,0,reader.height()).y()>=12*z
+            assert point(reader,0,reader.height()).y()+20*z<=point(request,0,0).y()
+            for obj in (request,send):
+                assert obj.isVisible() and point(obj,0,obj.height()).y()<=h and point(obj,obj.width()).x()<=w
+            flick.setProperty("contentY",flick.property("contentHeight")-flick.height())
+            wait(100)
+            assert flick.property("atYEnd") and point(request)==fixed
+            shot("summary-"+str(w))
+            flick.setProperty("contentY",0)
         shot("overview")
         click("memoryDetails")
         item('memoryTopic').setProperty('text','language')

@@ -247,12 +247,11 @@ Sheet {
                                 }
                             }
                             Speed { label: "Mouse wheel"; key: "wheel" }
-                            Speed { label: "Middle-click sensitivity"; key: "sensitivity" }
+                            Speed { label: "Middle-button hold sensitivity"; key: "sensitivity" }
                         }
                         Rectangle { Layout.fillWidth: true; height: win.t.line; color: win.t.border }
                         Caption { text: "Custom themes" }
                         TextEdit {
-                            transform: GlyphOffset {}
                             Layout.fillWidth: true
                             readOnly: true; selectByMouse: true; wrapMode: TextEdit.Wrap
                             color: win.t.muted; font.pixelSize: win.t.size-win.zoom

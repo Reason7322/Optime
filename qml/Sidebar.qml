@@ -141,7 +141,15 @@ Rectangle {
             Layout.fillHeight: true
             Layout.minimumHeight: 0
             clip: true
-            model: win.s.nav
+            // Keep the popup anchored to a live delegate during title refreshes.
+            // Apply the latest navigation snapshot as soon as the menu closes.
+            Binding {
+                target: tree
+                property: "model"
+                value: win.s.nav
+                when: !win.sidebarTrigger
+                restoreMode: Binding.RestoreNone
+            }
             readonly property int gutter: Math.round(8*win.zoom)
             ScrollBar.vertical: ScrollBar {
                 objectName: "sidebarScroll"

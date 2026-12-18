@@ -12,8 +12,14 @@ Sheet {
     property string editing: ""
     height: Math.min(parent.height-40,680*win.zoom)
     property bool advanced: false
+    readonly property bool compactSummary: !advanced && height<400*win.zoom
+    readonly property bool shortSummary: compactSummary && height<285*win.zoom
+    padding: compactSummary ? win.t.gap : win.t.padding*1.6
     property int revision: -1
     property var summary: ({sections:[],updated:0})
+    readonly property string savedTime: summary.updated
+        ? "Last saved "+Qt.formatDateTime(new Date(summary.updated*1000),"d MMM yyyy · hh:mm")
+        : "No saved memories here yet"
     function refresh() {
         issue=control.memory_issue(scope)
         proposals=control.deletion_proposals(scope)
@@ -71,15 +77,18 @@ Sheet {
             }
         }
         Caption {
-            visible: !page.advanced
+            visible: !page.advanced && !page.shortSummary
             Layout.fillWidth: true
             color: win.t.muted
             font.pixelSize: win.t.size-2*win.zoom
-            text: page.summary.updated ? "Last saved "+Qt.formatDateTime(new Date(page.summary.updated*1000),"d MMM yyyy · hh:mm")
-                                       : "No saved memories here yet"
+            text: page.savedTime
         }
         ScrollView {
             id: reader
+            objectName: "summaryReader"
+            Layout.bottomMargin: 1.5*win.t.gap
+            contentHeight: summaryBody.height+win.t.gap
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
             visible: !page.advanced
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -87,8 +96,23 @@ Sheet {
             contentWidth: availableWidth
             clip: true
             Column {
+                id: summaryBody
                 width: reader.availableWidth-14*win.zoom
                 spacing: 2.5*win.t.gap
+                // Keep metadata and review reachable inside the scrollable
+                // region when the fixed rows would crowd out the last line.
+                Caption {
+                    visible: page.shortSummary
+                    width: parent.width
+                    color: win.t.muted
+                    font.pixelSize: win.t.size-2*win.zoom
+                    text: page.savedTime
+                }
+                Btn {
+                    visible: page.shortSummary && page.proposals.length>0
+                    text: "Deletions ("+page.proposals.length+")"
+                    onClicked: page.advanced=true
+                }
                 Caption {
                     visible: !page.summary.sections.length
                     width: parent.width
@@ -119,8 +143,9 @@ Sheet {
             }
         }
         Btn {
-            visible: !page.advanced && page.proposals.length>0
-            text: "Review suggested deletions ("+page.proposals.length+")"
+            visible: !page.advanced && !page.shortSummary && page.proposals.length>0
+            Layout.maximumWidth: page.availableWidth
+            text: (page.compactSummary ? "Deletions (" : "Review suggested deletions (")+page.proposals.length+")"
             onClicked: page.advanced=true
         }
         ColumnLayout {
@@ -128,7 +153,11 @@ Sheet {
             Layout.fillWidth: true
             Caption {
                 Layout.fillWidth: true; wrapMode: Text.Wrap
-                text: win.s.cfg.memory==="on" ? "Ask Qwen to remember or correct something in a new chat" :
+                objectName: "summaryPrompt"
+                maximumLineCount: page.compactSummary ? 1 : 3
+                text: page.shortSummary && win.preferences.dirty ? "Save Settings first" :
+                      page.shortSummary && win.s.cfg.memory==="on" ? "Ask Qwen" :
+                      win.s.cfg.memory==="on" ? "Ask Qwen to remember or correct something in a new chat" :
                                                "Turn on automatic memory to ask for changes."
             }
             RowLayout {
@@ -143,7 +172,7 @@ Sheet {
                 Btn {
                     id: sendRequest
                     objectName: "sendMemoryRequest"
-                    text: "Send to Qwen"; primary: true
+                    text: page.width<400*win.zoom ? "Send" : "Send to Qwen"; primary: true
                     enabled: !!request.text.trim() && !win.s.busy && !win.s.retry && !win.s.importing &&
                              win.s.cfg.memory==="on" && !win.preferences.dirty
                     onClicked: if (win.requestMemory(request.text,page.scope)) {
@@ -152,7 +181,7 @@ Sheet {
                     }
                 }
             }
-            Caption { visible: win.preferences.dirty; text: "Save or discard Settings changes first."; color: win.t.muted }
+            Caption { visible: win.preferences.dirty && !page.shortSummary; text: "Save or discard Settings changes first."; color: win.t.muted }
         }
         ScrollView {
             id: details

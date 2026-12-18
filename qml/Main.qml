@@ -419,7 +419,6 @@ ApplicationWindow {
                 Layout.preferredHeight: Math.min(350*win.zoom,win.height*0.45)
                 clip: true
                 TextArea {
-                    transform: GlyphOffset {}
                     id: toolDetail
                     objectName: "toolPreview"
                     textFormat: TextEdit.PlainText
@@ -770,7 +769,6 @@ ApplicationWindow {
             spacing: win.t.padding
             Caption { text: "Library & backups"; font.pixelSize: win.t.size+4*win.zoom }
             TextEdit {
-                transform: GlyphOffset {}
                 text: win.s.library; color: win.t.muted; readOnly: true
                 selectByMouse: true; wrapMode: TextEdit.Wrap; Layout.fillWidth: true
             }

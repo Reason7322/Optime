@@ -14,7 +14,7 @@ class SidebarTests(unittest.TestCase):
             env = dict(os.environ, HOME=root, XDG_CONFIG_HOME=root, XDG_DATA_HOME=root,
                        XDG_CACHE_HOME=root, QT_QPA_PLATFORM='offscreen',
                        QT_QUICK_BACKEND='software', LLMUI_PICKER='qt')
-            for phase in ('drag', 'restore'):
+            for phase in ('drag', 'restore', 'defaults'):
                 result = subprocess.run([sys.executable, __file__, phase, root],
                                         env=env, capture_output=True, text=True, timeout=20)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -59,9 +59,13 @@ def probe(phase, root):
                         for _ in range(45):
                             QTest.keyClick(win,key)
                     QTest.qWait(650)
-                assert speeds()==(25,300),(phase,speeds())
+                if phase=='defaults':
+                    assert speeds()==(100,100),speeds()
+                else:
+                    assert speeds()==(25,300),(phase,speeds())
                 if phase=='restore':
                     click('resetScrolling')
+                    QTest.qWait(650)
                     assert speeds()==(100,100),speeds()
             except Exception:
                 traceback.print_exc()
@@ -76,6 +80,6 @@ def probe(phase, root):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) == 3 and sys.argv[1] in ('drag', 'restore'):
+    if len(sys.argv) == 3 and sys.argv[1] in ('drag', 'restore', 'defaults'):
         sys.exit(probe(*sys.argv[1:]))
     unittest.main()

@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Controls.Basic
 TextField {
-    transform: GlyphOffset {}
     color: win.t.text
     placeholderTextColor: win.t.muted
     selectionColor: win.t.accent

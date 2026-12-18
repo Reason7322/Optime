@@ -34,8 +34,10 @@ def main():
     parser.add_argument('--smoke',type=Path,help='Run isolated UI checks using a fresh test directory')
     args=parser.parse_args()
     configure_picker()
-    # Static, pixel-sized UI text. Rasterize at the target DPR before creating QML items.
-    QQuickWindow.setTextRenderType(QQuickWindow.TextRenderType.NativeTextRendering)
+    # Native bitmap glyphs lose individual stem columns at fractional DPR.
+    # Sample scalable outlines without RGB subpixel fringes on Wayland.
+    os.environ['QSG_DISTANCEFIELD_ANTIALIASING']='gray'
+    QQuickWindow.setTextRenderType(QQuickWindow.TextRenderType.QtTextRendering)
     QQuickWindow.setDefaultAlphaBuffer(True)
     app=QApplication([sys.argv[0]])
     # The stored application name keeps existing profile directories reachable;
