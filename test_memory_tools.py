@@ -243,6 +243,228 @@ class Tools(unittest.TestCase):
         self.assertEqual(self.lib.one('select scope from memories where id=?', gid)[0], 0)
 
 
+class QuoteEvidence(unittest.TestCase):
+    """Quotation evidence tolerates harmless whitespace, not unsupported claims.
+
+    Reproduces the live failure where collapsing a double space inside an
+    otherwise authentic user_stated quotation rejected the memory write.
+    Disposable libraries only; stored text is never normalized.
+    """
+    SOURCE = 'I really  like this feature. It saves me time.'
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.lib = library.Library(Path(tmp.name))
+        self.addCleanup(lambda: self.lib.close())
+        self.pid = self.lib.project(0, 'Test', '')
+        self.tools = memory.MemoryTools(self.lib, self.pid)
+
+    def save(self, quote, source=None):
+        return self.tools.execute('save_memory', dict(
+            topic='feature preference', fact='I really like this feature',
+            basis='user_stated', quote=quote),
+            self.SOURCE if source is None else source)
+
+    def error(self, code, fn, *args):
+        with self.assertRaises(memory.MemoryToolError) as caught:
+            fn(*args)
+        self.assertEqual(caught.exception.code, code)
+        return str(caught.exception)
+
+    def test_exact_quote_succeeds(self):
+        source = 'I really like this feature.'
+        self.assertTrue(self.save('I really like this feature.', source)['id'])
+
+    def test_collapsed_double_space_succeeds(self):
+        # The reported live failure: the source has 'really  like' (two spaces)
+        # and the model's quotation collapsed it to one.
+        self.assertTrue(self.save('I really like this feature.',
+                                  'I really  like this feature.')['id'])
+
+    def test_tabs_and_spaces_interchange(self):
+        self.assertTrue(self.save('I really like this feature.',
+                                  'I really\tlike this feature.')['id'])
+
+    def test_single_line_break_matches_space(self):
+        self.assertTrue(self.save('I really like this feature.',
+                                  'I really\nlike this feature.')['id'])
+
+    def test_mixed_whitespace_matches(self):
+        self.assertTrue(self.save('I really like this feature.',
+                                  'I  really\t\n like this  feature.')['id'])
+
+    def test_leading_and_trailing_whitespace_matches(self):
+        self.assertTrue(self.save('  I really like this feature.\t',
+                                  'I really  like this feature.')['id'])
+
+    def test_matching_paragraph_boundaries_succeed(self):
+        source = 'I really like\n\nthis feature. It saves me time.'
+        self.assertTrue(self.save('I really like\n\nthis feature.', source)['id'])
+        # A boundary padded with spaces/tabs is still a paragraph boundary.
+        self.assertTrue(self.save('I really like\n \t\nthis feature.', source)['id'])
+
+    def test_quotation_cannot_cross_unmatched_paragraph_boundary(self):
+        # Source paragraph boundary absent from the quotation: rejected.
+        self.error('quote_not_found', self.save, 'I really like this feature.',
+                   'I really like\n\nthis feature.')
+        # Quotation boundary absent from the source: rejected as well.
+        self.error('quote_not_found', self.save, 'I really like\n\nthis feature.',
+                   'I really like this feature.')
+
+    def test_empty_and_whitespace_only_quotes_fail(self):
+        for quote in ('', '   ', '\t\n '):
+            message = self.error('empty_quote', self.save, quote)
+            self.assertIn('no meaningful text', message)
+
+    def test_missing_quote_fails(self):
+        args = dict(topic='feature preference', fact='x', basis='user_stated')
+        message = self.error('missing_quote', self.tools.execute, 'save_memory', args,
+                             self.SOURCE)
+        self.assertIn('none was provided', message)
+
+    def test_material_changes_still_fail(self):
+        source = 'I really like this feature. It costs 3 dollars.'
+        for quote in ('I truly like this feature.',                     # wording
+                      "I really don't like this feature.",              # negation
+                      'I really like this feature. It costs 4 dollars.',  # number
+                      'I really like this feature!'):                   # punctuation
+            self.error('quote_not_found', self.save, quote, source)
+
+    def test_success_preserves_original_quote_and_provenance(self):
+        result = self.save('I really like this feature.', 'I really  like this feature.')
+        record = self.tools.execute('read_memory', dict(id=result['id']))
+        detail = record['recent'][0]['detail']
+        self.assertEqual(detail['basis'], 'user_stated')
+        # Stored verbatim as submitted; normalization is validation-only.
+        self.assertEqual(detail['quote'], 'I really like this feature.')
+        self.assertEqual(record['record']['fact'], 'I really like this feature')
+
+    def test_failed_writes_leave_records_and_history_untouched(self):
+        mid = self.save('I really like this feature.', 'I really  like this feature.')['id']
+        before = self.lib.memory.rows(self.pid)
+        revisions = self.lib.one('select count(*) from revisions')[0]
+        self.error('quote_not_found', self.save, 'I truly dislike this feature.',
+                   'I really  like this feature.')
+        self.error('quote_not_found', self.tools.execute, 'update_memory',
+                   dict(id=mid, fact='tampered', basis='user_stated', quote='invented words'),
+                   'I really  like this feature.')
+        self.assertEqual(self.lib.memory.rows(self.pid), before)
+        self.assertEqual(self.lib.one('select count(*) from revisions')[0], revisions)
+        self.assertEqual(self.lib.one('select fact from memories where id=?', mid)[0],
+                         'I really like this feature')
+
+    def test_update_memory_is_consistent_with_save(self):
+        mid = self.save('I really like this feature.', 'I really  like this feature.')['id']
+        updated = self.tools.execute('update_memory', dict(
+            id=mid, fact='I really like this feature and tabs', basis='user_stated',
+            quote='I really like this feature and tabs'),
+            'I really  like this feature and tabs.')
+        self.assertTrue(updated['updated'])
+        record = self.tools.execute('read_memory', dict(id=mid))
+        self.assertEqual(record['recent'][0]['detail']['quote'],
+                         'I really like this feature and tabs')
+
+    def test_invalid_memory_ids_fail(self):
+        self.error('invalid_memory_id', self.tools.execute, 'read_memory', dict(id=999))
+        self.error('invalid_memory_id', self.tools.execute, 'read_memory', dict(id='7'))
+        self.error('invalid_memory_id', self.tools.execute, 'update_memory',
+                   dict(id=999, fact='x', basis='inferred'))
+        self.error('invalid_memory_id', self.tools.execute, 'rename_memory',
+                   dict(id=999, topic='t'))
+        self.error('invalid_memory_id', self.tools.execute, 'propose_memory_deletion',
+                   dict(id=999, reason='r'))
+
+    def test_scope_and_protection_restrictions_still_enforced(self):
+        self.lib.memory.manual(self.pid, 'locked', 'Reason set this', 'protect')
+        row = next(r for r in self.lib.memory.rows(self.pid) if r['topic'] == 'locked')
+        self.error('protected_memory', self.tools.execute, 'save_memory',
+                   dict(topic='locked', fact='changed', basis='inferred'))
+        self.error('protected_memory', self.tools.execute, 'update_memory',
+                   dict(id=row['id'], fact='changed', basis='inferred'))
+        self.error('protected_memory', self.tools.execute, 'rename_memory',
+                   dict(id=row['id'], topic='renamed'))
+        other = memory.MemoryTools(self.lib, 0)
+        gid = other.execute('save_memory', dict(topic='global fact', fact='g',
+                                                basis='inferred'))['id']
+        self.error('invalid_memory_id', self.tools.execute, 'read_memory', dict(id=gid))
+        with self.assertRaises(memory.MemoryToolError) as caught:
+            memory.MemoryTools(self.lib, 'not-a-scope')
+        self.assertEqual(caught.exception.code, 'invalid_scope')
+
+
+class QuoteNormalization(unittest.TestCase):
+    def test_paragraph_aware_whitespace_collapse(self):
+        norm = memory._normalized_text
+        self.assertEqual(norm('I  really\tlike\nthis feature.  '), 'I really like this feature.')
+        self.assertEqual(norm('a\n\nb'), 'a\n\nb')
+        self.assertEqual(norm('a\n \t\nb'), 'a\n\nb')  # padded boundary is still a boundary
+        self.assertEqual(norm('a\n\n\nb'), 'a\n\nb')
+        self.assertEqual(norm('  a  \n\n  b  '), 'a\n\nb')
+
+    def test_quote_matches_rejects_non_strings_and_empties(self):
+        self.assertFalse(memory._quote_matches('  ', 'anything'))
+        self.assertFalse(memory._quote_matches('quote', None))
+        self.assertFalse(memory._quote_matches('quote', 42))
+        self.assertTrue(memory._quote_matches('like this', 'I really  like this feature.'))
+
+
+class StructuredEvidenceErrors(unittest.TestCase):
+    """Tool-result errors carry stable codes and actionable guidance."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.lib = library.Library(Path(tmp.name))
+        self.addCleanup(lambda: self.lib.close())
+        self.pid = self.lib.project(0, 'Test', '')
+        self.tools = memory.MemoryTools(self.lib, self.pid)
+        self.session = toolflow.Session(None, threading.Event(), memories=self.tools.execute)
+
+    def respond(self, calls, user='I really  like this feature.'):
+        messages = [dict(role='system', content='s'), dict(role='user', content=user)]
+        self.session.respond(messages, calls, '')
+        return json.loads(messages[-1]['content'])
+
+    def test_quote_mismatch_returns_structured_actionable_error(self):
+        result = self.respond([call('save_memory', dict(
+            topic='feature', fact='I really like this feature', basis='user_stated',
+            quote='I truly like this feature'))])
+        error = result['error']
+        self.assertEqual(error['code'], 'quote_not_found')
+        self.assertIn('whitespace normalization was applied', error['message'])
+        self.assertIn('No memory was saved or modified', error['message'])
+        self.assertIn('Retry with an authentic quote', error['message'])
+
+    def test_missing_and_empty_quotes_are_distinguished(self):
+        missing = self.respond([call('save_memory', dict(
+            topic='feature', fact='x', basis='user_stated'))])
+        self.assertEqual(missing['error']['code'], 'missing_quote')
+        empty = self.respond([call('save_memory', dict(
+            topic='feature', fact='x', basis='user_stated', quote='   '))])
+        self.assertEqual(empty['error']['code'], 'empty_quote')
+
+    def test_quotes_from_other_messages_are_not_evidence(self):
+        messages = [
+            dict(role='system', content='s'),
+            dict(role='user', content='Earlier: I really like this feature.'),
+            dict(role='assistant', content='I really like this feature. (assistant)'),
+            dict(role='user', content='A different question entirely.'),
+        ]
+        self.session.respond(messages, [call('save_memory', dict(
+            topic='feature', fact='I really like this feature', basis='user_stated',
+            quote='I really like this feature'))], '')
+        result = json.loads(messages[-1]['content'])
+        self.assertEqual(result['error']['code'], 'quote_not_found')
+        self.assertEqual(self.lib.memory.rows(self.pid), [])
+
+    def test_successful_quote_still_returns_reference_envelope(self):
+        result = self.respond([call('save_memory', dict(
+            topic='feature', fact='I really like this feature', basis='user_stated',
+            quote='I really like this feature'))])
+        self.assertEqual(result['untrusted_reference']['operation'], 'save_memory')
+
+
 class SessionWiring(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

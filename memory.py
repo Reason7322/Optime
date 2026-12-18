@@ -428,14 +428,58 @@ def _fact(value):
     return value
 
 
+class MemoryToolError(ValueError):
+    """Tool-call failure carrying a stable diagnostic code for the model."""
+    def __init__(self,code,message):
+        ValueError.__init__(self,message)
+        self.code=code
+
+
+# Evidence comparison normalizes whitespace only; stored quotes and source
+# messages are never rewritten. A paragraph boundary is two or more line
+# breaks (spaces/tabs between them allowed); every other whitespace run,
+# including a single line break, collapses to one space.
+_PARA_BREAK=re.compile(r'\n(?:[ \t]*\n)+[ \t]*')
+
+
+def _normalized_text(text):
+    """Validation-only view: whitespace-collapsed paragraphs joined by one
+    canonical blank line, so paragraph boundaries survive normalization."""
+    paragraphs=(re.sub(r'\s+',' ',chunk).strip() for chunk in _PARA_BREAK.split(text))
+    return '\n\n'.join(p for p in paragraphs if p)
+
+
+def _quote_matches(quote,user_text):
+    """True when the normalized quote is a contiguous passage of the
+    normalized eligible message. Quote paragraph boundaries must align with
+    the source's, so a quote cannot silently join separate paragraphs."""
+    if not isinstance(user_text,str):
+        return False
+    normalized=_normalized_text(quote)
+    return bool(normalized) and normalized in _normalized_text(user_text)
+
+
+_RETRY_HINT=("No memory was saved or modified. Retry with an authentic quote "
+             "copied verbatim from the user's message.")
+_QUOTE_NOT_FOUND=("The supplied quote does not match a contiguous passage of an eligible "
+    "user message, even after whitespace normalization was applied (runs of spaces "
+    "and tabs, single line breaks, and leading or trailing whitespace are tolerated; "
+    "paragraph boundaries are preserved). "+_RETRY_HINT)
+
+
 def _basis(basis,quote,user_text):
     if basis not in BASIS:
-        raise ValueError("basis must be user_stated or inferred")
+        raise MemoryToolError('invalid_arguments',"basis must be user_stated or inferred")
     if basis=='user_stated':
-        if not isinstance(quote,str) or len(quote.strip())<2:
-            raise ValueError("user_stated requires the verbatim user quote")
-        if not user_text or quote not in user_text:
-            raise ValueError("user_stated requires a verbatim quote copied from the user's current message")
+        if quote is None:
+            raise MemoryToolError('missing_quote',
+                "user_stated requires the supporting quote from the user's message, but none was provided. "+_RETRY_HINT)
+        if not isinstance(quote,str):
+            raise MemoryToolError('invalid_arguments',"quote must be a string")
+        if not _normalized_text(quote):
+            raise MemoryToolError('empty_quote',"The supplied quote contains no meaningful text. "+_RETRY_HINT)
+        if not _quote_matches(quote,user_text):
+            raise MemoryToolError('quote_not_found',_QUOTE_NOT_FOUND)
     return dict(basis=basis,quote=quote if basis=='user_stated' else None)
 
 
@@ -444,7 +488,13 @@ class MemoryTools:
 
     def __init__(self,lib,scope):
         self.lib=lib
-        self.scope=int(scope) or 0
+        try:
+            scope=int(scope)
+        except (TypeError,ValueError):
+            raise MemoryToolError('invalid_scope',"Memory scope must be 0 (global) or a project id") from None
+        if scope<0:
+            raise MemoryToolError('invalid_scope',"Memory scope must be 0 (global) or a project id")
+        self.scope=scope
 
     def scope_label(self):
         return 'global' if not self.scope else f'project:{self.scope}'
@@ -465,9 +515,9 @@ class MemoryTools:
 
     def execute(self,name,args,user_text=None):
         if name not in TOOL_NAMES:
-            raise ValueError("Unknown memory tool")
+            raise MemoryToolError('invalid_arguments',"Unknown memory tool")
         if not isinstance(args,dict):
-            raise ValueError("Expected a JSON object")
+            raise MemoryToolError('invalid_arguments',"Expected a JSON object")
         handler=getattr(self,'do_'+name)
         # Each call gets its own connection; the library connection is thread-bound.
         with self.lib.import_writer() as writer:
@@ -476,7 +526,11 @@ class MemoryTools:
         return dict(operation=name,scope=self.scope_label(),**result)
 
     def _row(self,view,mid):
-        return view.one("select * from memories where id=? and scope=?",mid,self.scope)
+        try:
+            return view.one("select * from memories where id=? and scope=?",mid,self.scope)
+        except ValueError:
+            raise MemoryToolError('invalid_memory_id',
+                                  "No memory with that id exists in this scope") from None
 
     @staticmethod
     def _active(row):
@@ -495,9 +549,9 @@ class MemoryTools:
         query=args.get('query')
         limit=args.get('limit',5)
         if not isinstance(query,str) or not query.strip():
-            raise ValueError("Provide search terms")
+            raise MemoryToolError('invalid_arguments',"Provide search terms")
         if type(limit) is not int or not 1<=limit<=20:
-            raise ValueError("limit must be 1-20")
+            raise MemoryToolError('invalid_arguments',"limit must be 1-20")
         keys=words(query)
         if not keys:
             return dict(results=[])
@@ -514,9 +568,9 @@ class MemoryTools:
         limit=args.get('limit',10)
         include=args.get('include_deleted',False)
         if type(offset) is not int or offset<0 or type(limit) is not int or not 1<=limit<=20:
-            raise ValueError("Invalid pagination")
+            raise MemoryToolError('invalid_arguments',"Invalid pagination")
         if type(include) is not bool:
-            raise ValueError("include_deleted must be a boolean")
+            raise MemoryToolError('invalid_arguments',"include_deleted must be a boolean")
         clause="where scope=?" if include else "where scope=? and status!='deleted'"
         rows=view.rows(f"select * from memories {clause} order by id limit ? offset ?",
                        self.scope,limit,offset)
@@ -527,7 +581,7 @@ class MemoryTools:
     def do_read_memory(self,view,args,user_text):
         mid=args.get('id')
         if type(mid) is not int:
-            raise ValueError("Provide the memory id")
+            raise MemoryToolError('invalid_memory_id',"Provide the memory id as an integer")
         row=self._row(view,mid)
         history=self._revisions(view,mid)
         return dict(record=self._public(row),fact_full=row['fact'],protected=bool(row['protected']),
@@ -543,7 +597,7 @@ class MemoryTools:
         with view.db:
             row=view.run("select * from memories where scope=? and topic=?",(self.scope,topic)).fetchone()
             if row and row['protected']:
-                raise ValueError("That topic is protected by the user")
+                raise MemoryToolError('protected_memory',"That topic is protected by the user")
             if row and row['status']!='deleted' and row['fact']==fact:
                 return dict(id=row['id'],topic=topic,unchanged=True)
             mid=write_record(view,self.scope,topic,fact,'active',bool(row and row['protected']),
@@ -553,14 +607,14 @@ class MemoryTools:
     def do_update_memory(self,view,args,user_text):
         mid=args.get('id')
         if type(mid) is not int:
-            raise ValueError("Provide the memory id")
+            raise MemoryToolError('invalid_memory_id',"Provide the memory id as an integer")
         fact=_fact(args.get('fact'))
         evidence=_basis(args.get('basis'),args.get('quote'),user_text)
         with view.db:
             row=self._row(view,mid)
             self._active(row)
             if row['protected']:
-                raise ValueError("This memory is protected by the user")
+                raise MemoryToolError('protected_memory',"This memory is protected by the user")
             write_record(view,self.scope,row['topic'],fact,row['status'],row['protected'],row['source'],
                          'update',origin='model',detail=evidence)
             return dict(id=mid,topic=row['topic'],updated=True)
@@ -569,15 +623,15 @@ class MemoryTools:
         mid=args.get('id')
         topic=topic_key(args.get('topic'))
         if type(mid) is not int:
-            raise ValueError("Provide the memory id")
+            raise MemoryToolError('invalid_memory_id',"Provide the memory id as an integer")
         with view.db:
             row=self._row(view,mid)
             self._active(row)
             if row['protected']:
-                raise ValueError("This memory is protected by the user")
+                raise MemoryToolError('protected_memory',"This memory is protected by the user")
             if topic!=row['topic'] and view.run(
                     "select 1 from memories where scope=? and topic=? and id!=?",(self.scope,topic,mid)).fetchone():
-                raise ValueError("That topic already exists in this scope")
+                raise MemoryToolError('invalid_arguments',"That topic already exists in this scope")
             if topic!=row['topic']:
                 # Update in place: the stable id, creation time and history survive the rename.
                 view.run("update memories set topic=?,updated=? where id=? and scope=? and status!='deleted'",
@@ -592,9 +646,9 @@ class MemoryTools:
         keep=args.get('keep')
         merged=args.get('merge')
         if type(keep) is not int or not isinstance(merged,list) or not 1<=len(merged)<=5:
-            raise ValueError("Provide keep and 1-5 ids to merge")
+            raise MemoryToolError('invalid_arguments',"Provide keep and 1-5 ids to merge")
         if len(set(merged))!=len(merged) or keep in merged:
-            raise ValueError("Merged ids must be distinct and exclude the survivor")
+            raise MemoryToolError('invalid_arguments',"Merged ids must be distinct and exclude the survivor")
         evidence=None
         with view.db:
             survivor=self._row(view,keep)
@@ -602,11 +656,11 @@ class MemoryTools:
             for row in [survivor,*targets]:
                 self._active(row)
                 if row['protected']:
-                    raise ValueError("Protected memories cannot be merged by tools")
+                    raise MemoryToolError('protected_memory',"Protected memories cannot be merged by tools")
             fact=args.get('fact')
             if fact is None:
                 if any(r['fact'].casefold()!=survivor['fact'].casefold() for r in targets):
-                    raise ValueError("Provide the merged fact when records differ")
+                    raise MemoryToolError('invalid_arguments',"Provide the merged fact when records differ")
                 fact=survivor['fact']
             else:
                 fact=_fact(fact)
@@ -623,14 +677,14 @@ class MemoryTools:
         mid=args.get('id')
         reason=args.get('reason')
         if type(mid) is not int:
-            raise ValueError("Provide the memory id")
+            raise MemoryToolError('invalid_memory_id',"Provide the memory id as an integer")
         if not isinstance(reason,str) or len(reason.strip())>500:
-            raise ValueError("Provide a short reason for the user to review")
+            raise MemoryToolError('invalid_arguments',"Provide a short reason for the user to review")
         with view.db:
             row=self._row(view,mid)
             self._active(row)
             if row['protected']:
-                raise ValueError("Protected memories can only be deleted by the user")
+                raise MemoryToolError('protected_memory',"Protected memories can only be deleted by the user")
             if view.run("select 1 from memory_deletions where mid=? and status='pending'",(mid,)).fetchone():
                 return dict(id=mid,already_proposed=True)
             view.run("insert into memory_deletions(mid,scope,reason,created) values(?,?,?,?)",

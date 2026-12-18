@@ -134,8 +134,14 @@ class Session:
                 data=dict(untrusted_reference=result)
                 status='OK'
             except (OSError,ValueError,TypeError) as exc:
-                status='Denied or failed · '+str(exc)[:220]
-                data=dict(error=status)
+                if isinstance(exc,memory.MemoryToolError):
+                    # Memory tools carry a stable diagnostic code so the model
+                    # can correct the call instead of guessing from prose.
+                    status=exc.code
+                    data=dict(error=dict(code=exc.code,message=str(exc)))
+                else:
+                    status='Denied or failed · '+str(exc)[:220]
+                    data=dict(error=status)
             path=''
             if args:
                 if args.get('path'):
