@@ -298,10 +298,10 @@ ApplicationWindow {
             visible: !win.s.chat.source
             width: home.visible ? parent.width : win.columnWidth
             anchors.horizontalCenter: parent.horizontalCenter
-            y: home.visible ? 0 : win.s.cid ? main.height-height-36 : main.height/2-height/2
+            y: home.visible ? 0 : win.s.cid ? main.height-height-win.t.gap : main.height/2-height/2
         }
         Caption {
-            visible: !!win.s.cid
+            visible: !!win.s.cid && !!win.s.chat.source
             width: main.width-20
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
@@ -309,7 +309,7 @@ ApplicationWindow {
             horizontalAlignment: Text.AlignHCenter
             font.pixelSize: win.t.size-3*win.zoom
             color: win.t.muted
-            text: win.s.chat.source ? "Read-only import  ·  "+win.s.chat.source : "Local models can make mistakes. Check important information."
+            text: "Read-only import  ·  "+win.s.chat.source
         }
         ListView {
             id: timeline

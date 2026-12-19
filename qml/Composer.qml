@@ -66,7 +66,7 @@ Rectangle {
             }
         }
         Btn {
-            Layout.maximumWidth: Math.min(160,composer.width*0.26)
+            Layout.maximumWidth: composer.width*0.4
             visible: composer.width>370*(win.s.pid && !win.s.cid ? win.zoom : 1)
             objectName: "modelButton"
             text: win.s.cfg.name+(win.effortLabel() ? " · "+win.effortLabel() : "")+"  ⌄"

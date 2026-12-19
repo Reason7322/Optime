@@ -42,7 +42,7 @@ class LoaderTests(unittest.TestCase):
                 self.assertEqual(bool(models.other_server()), state=='S')
 
     def test_display_names_hide_backend_details(self):
-        self.assertEqual(models.display(str(models.SWIFT)), 'Qwen4 Swift')
+        self.assertEqual(models.display(str(models.SWIFT)), 'Qwen 4 Swift')
         self.assertEqual(models.display(str(models.ORIGINAL)), 'Qwen4 35B')
         self.assertEqual(models.display('ukisai_Swift-Qwen4-35B-A3B-Q4_K_M.gguf'), 'Qwen4 35B')
         self.assertEqual(models.display('/srv/models/random-weight-Q8_0.gguf'), 'Local model')

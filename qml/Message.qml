@@ -152,25 +152,47 @@ Column {
         hint: "Generation and prompt performance"
         onClicked: win.statistics(stats)
     }
+    component ActionButton: Btn {
+        id: action
+        typeSize: 18*win.zoom
+        ink: win.t.muted
+        padding: 0
+        width: height
+        // Fallback symbol fonts place the glyphs differently within the same line.
+        TextMetrics { id: metrics; font: action.contentItem.font; text: action.text }
+        readonly property rect bounds: metrics.tightBoundingRect
+        topPadding: height/2-contentItem.baselineOffset-bounds.y-bounds.height/2
+        bottomPadding: -topPadding
+    }
     Row {
+        spacing: win.t.gap
         x: message.user ? parent.width-width : 0
         visible: !message.live
-        Btn { text: "⧉"; typeSize: 18*win.zoom; hint: "Copy message"; ink: win.t.muted; onClicked: api.act("copy",{value:message.body}) }
-        Btn {
+        ActionButton { text: "⧉"; hint: "Copy message"; onClicked: api.act("copy",{value:message.body}) }
+        ActionButton {
             visible: !win.s.chat.source
             objectName: (message.user ? "edit" : "regen")+message.m.id
             text: message.user ? "✎" : "↻"
             hint: message.user ? "Edit in a new branch" : "Regenerate in a new branch"
-            typeSize: 19*win.zoom; ink: win.t.muted
             enabled: !win.s.busy
             onClicked: message.user ? win.editMessage(message.m) : win.send("",message.m.id)
         }
-        Btn {
+        ActionButton {
             objectName: "inspect"+message.m.id
             visible: !!message.m.request
-            text: "ⓘ"; typeSize: 17*win.zoom; hint: "Instructions used"; ink: win.t.muted
+            text: "ⓘ"; hint: "Instructions used"
             onClicked: win.inspect(message.m.request)
         }
-        Caption { height: parent.height; text: message.m.stamp.slice(0,16).replace("T"," "); font.pixelSize: win.t.size-3*win.zoom; color: win.t.muted }
+        Caption {
+            height: parent.height
+            font.pixelSize: win.t.size-3*win.zoom
+            color: win.t.muted
+            // Keep the displayed clock for both SQLite and imported ISO stamps.
+            text: {
+                const stamp = message.m.stamp || ""
+                const parts = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}:\d{2})/.exec(stamp)
+                return parts ? parts[4]+" "+parts[3]+"/"+parts[2]+"/"+parts[1] : stamp.slice(0,16)
+            }
+        }
     }
 }

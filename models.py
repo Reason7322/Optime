@@ -22,7 +22,7 @@ def display(model):
     """Friendly chat-UI name. The real backend id stays internal to requests."""
     if not model:
         return 'No model selected'
-    known={str(SWIFT):'Qwen4 Swift',str(ORIGINAL):'Qwen4 35B'}
+    known={str(SWIFT):'Qwen 4 Swift',str(ORIGINAL):'Qwen4 35B'}
     if model in known:
         return known[model]
     base=Path(model).name if '/' in model else model
