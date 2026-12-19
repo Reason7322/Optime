@@ -242,14 +242,12 @@ ApplicationWindow {
         RowLayout {
             id: top
             objectName: "conversationHeader"
-            anchors { top: parent.top; left: parent.left; right: parent.right; margins: win.t.gap*1.5 }
-            Btn { objectName: "showSidebar"; visible: !win.sidebar; text: "◫"; hint: "Show sidebar"; typeSize: 22*win.zoom; onClicked: win.sidebar=true }
-            Btn {
-                objectName: "models"
-                text: win.s.cfg.name+(win.effortLabel() ? " · "+win.effortLabel() : "")+"  ⌄"
-                Layout.maximumWidth: main.width*0.32
-                hint: "Choose model and reasoning effort"; onClicked: modelMenu.openFrom(this)
+            anchors { top: parent.top; left: parent.left; margins: win.t.gap*1.5 }
+            // Only reserve a row when the controls extend into the content column.
+            function inset(leftEdge) {
+                return width > 0 && x+width+win.t.gap > leftEdge ? y+height : 0
             }
+            Btn { objectName: "showSidebar"; visible: !win.sidebar; text: "◫"; hint: "Show sidebar"; typeSize: 22*win.zoom; onClicked: win.sidebar=true }
             Btn {
                 objectName: "context"
                 visible: main.width>510*win.zoom || !home.visible
@@ -260,14 +258,6 @@ ApplicationWindow {
                 selected: !!win.usage.warning
                 hint: win.usage.label+" · Context window"
                 onClicked: contextPanel.open()
-            }
-            Item { Layout.fillWidth: true }
-            Btn {
-                visible: !!win.s.pid && !!win.s.cid
-                Layout.maximumWidth: main.width*0.3
-                text: win.s.project.name || ""
-                ink: win.t.muted
-                onClicked: win.openChat(0,win.s.pid)
             }
         }
         Caption {
@@ -285,7 +275,7 @@ ApplicationWindow {
             visible: !!win.s.pid && !win.s.cid
             width: Math.min(1310*win.zoom,main.width-4*win.t.padding)
             anchors.horizontalCenter: parent.horizontalCenter
-            y: top.y+top.height+win.t.padding
+            y: top.inset(x)+win.t.padding
             height: main.height-y-win.t.padding
             composerSlot.height: box.height
             onAddFiles: { sourcePicker.pid=win.s.pid; sourcePicker.open() }
@@ -317,7 +307,7 @@ ApplicationWindow {
             visible: !!win.s.cid
             width: win.columnWidth
             anchors.horizontalCenter: parent.horizontalCenter
-            y: top.y+top.height+win.t.gap
+            y: top.inset(x)+win.t.gap
             height: (box.visible ? box.y : main.height-36)-y-win.t.gap
             clip: true
             boundsBehavior: Flickable.StopAtBounds

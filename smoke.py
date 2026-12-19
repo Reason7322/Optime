@@ -271,8 +271,10 @@ def run(app,win,bridge,root):
         assert not win.findChild(QObject,'chatOptions')
         hints=[child.property('hint') for child in header.childItems()]
         assert not {'Current instructions','Options','New chat'}.intersection(hints)
-        assert item('models').isVisible() and item('context').isVisible()
-        assert header.height()<=item('models').height()+1
+        assert not win.findChild(QObject,'models')
+        assert item('modelButton').isVisible() and item('context').isVisible()
+        assert [child.objectName() for child in header.childItems() if child.isVisible()]==['context']
+        assert header.height()<=item('context').height()+1
         main=item("mainArea")
         menu=item("optionsMenu")
 
@@ -994,12 +996,12 @@ def run(app,win,bridge,root):
             wait(180)
             bridge.discover(f'http://127.0.0.1:{server.server_port}/v1')
             for selected in (str(fake.resolve()),'Mock chat'):
-                click('models')
+                click('modelButton')
                 assert item("modelMenu").property("visible")
                 index=next(i for i,row in enumerate(bridge.model_options()) if row['id']==selected)
                 click('modelOpt'+str(index))
                 assert bridge.lib.settings()['model']==selected and not item('modelMenu').property('visible')
-            print("PASS · header model selection with disposable IDs",flush=True)
+            print("PASS · composer model selection with disposable IDs",flush=True)
             click("newProject")
             item("projectName").setProperty("text","Astronomy")
             item("projectPrompt").setProperty("text","Use metric units.")
