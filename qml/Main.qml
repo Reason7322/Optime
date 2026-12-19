@@ -37,6 +37,8 @@ ApplicationWindow {
     property string activityPhase: ""
     property string activityText: ""
     property var attachedFiles: api.attached()
+    property bool webAllowedNow: false
+    function refreshWebPerm() { win.webAllowedNow=api.webAllowed() }
     property alias memories: memoryPanel
     property alias modelsPage: modelsPanel
     property alias workspacePage: workspaceSheet
@@ -185,6 +187,7 @@ ApplicationWindow {
         function onChanged(refreshHistory) {
             const y=timeline.contentY-timeline.originY
             win.s=api.state()
+            win.refreshWebPerm()
             if (!win.s.pid || win.s.cid) win.showingSources=false
             if (!refreshHistory) return
             win.historyRows=api.history()
@@ -197,14 +200,15 @@ ApplicationWindow {
         function onProgress(body,reason) { win.answer=body; win.thought=reason }
         function onActivity(phase,detail) { win.activityPhase=phase; win.activityText=detail }
         function onNotice(message) { win.notify(message) }
-        function onReviewRequested(token,action,detail) {
+        function onReviewRequested(token,action,detail,web) {
             review.token=token
             review.titleText=action
-            toolDetail.text=detail
-            toolDetail.cursorPosition=0
+            review.detailText=detail
+            review.webRequest=web
             review.open()
         }
         function onReviewEnded(token) { if (review.token===token) review.close() }
+        function onWebPermissionChanged() { win.refreshWebPerm() }
         function onToolActivity(activity) { if (workspaceSheet.opened) workspaceSheet.refresh() }
     }
     Shortcut { sequence: "Ctrl+N"; onActivated: win.openChat(0,0) }
@@ -258,6 +262,16 @@ ApplicationWindow {
                 selected: !!win.usage.warning
                 hint: win.usage.label+" · Context window"
                 onClicked: contextPanel.open()
+            }
+            Btn {
+                objectName: "webAllowedChip"
+                visible: win.webAllowedNow
+                text: "Web: all allowed"
+                selected: true
+                ink: win.t.accent
+                typeSize: win.t.size-2*win.zoom
+                hint: "Revoke web permission for this chat"
+                onClicked: api.revokeWeb()
             }
         }
         Caption {
@@ -389,44 +403,7 @@ ApplicationWindow {
     ModelsPanel { id: modelsPanel }
     ContextPanel { id: contextPanel; objectName: "contextPanel" }
     WorkspacePanel { id: workspaceSheet }
-    Sheet {
-        id: review
-        objectName: "toolReview"
-        property string token
-        property string titleText
-        panelWidth: 680
-        closePolicy: Popup.CloseOnEscape
-        onClosed: api.decide(token,false)
-        contentItem: ColumnLayout {
-            spacing: win.t.gap
-            Caption { text: review.titleText; font.pixelSize: win.t.size+4*win.zoom }
-            Caption {
-                Layout.fillWidth: true; wrapMode: Text.Wrap; elide: Text.ElideNone
-                text: "Check the exact request below. Deny unexpected changes or disclosure of private data."
-            }
-            ScrollView {
-                Layout.fillWidth: true; Layout.fillHeight: true
-                Layout.preferredHeight: Math.min(350*win.zoom,win.height*0.45)
-                clip: true
-                TextArea {
-                    id: toolDetail
-                    objectName: "toolPreview"
-                    textFormat: TextEdit.PlainText
-                    readOnly: true; selectByMouse: true; wrapMode: TextEdit.WrapAnywhere
-                    color: win.t.text; font.pixelSize: win.t.size
-                    background: Rectangle { color: win.t.surface }
-                }
-            }
-            RowLayout {
-                Item { Layout.fillWidth: true }
-                Btn { objectName: "denyOnce"; text: "Deny"; onClicked: review.close() }
-                Btn {
-                    objectName: "approveOnce"; text: "Allow once"
-                    onClicked: { api.decide(review.token,true); review.close() }
-                }
-            }
-        }
-    }
+    ReviewSheet { id: review }
     property alias modelMenu: modelMenu
     FileDialog {
         id: sourcePicker

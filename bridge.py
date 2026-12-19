@@ -57,8 +57,9 @@ class Bridge(QObject):
     imported = Signal(str)
     toolActivity = Signal(list)
     zoomRequested = Signal(int)
-    reviewRequested = Signal(str,str,str)
+    reviewRequested = Signal(str,str,str,bool)
     reviewEnded = Signal(str)
+    webPermissionChanged = Signal()
 
     def __init__(self, library, theme_dir, glass=None):
         super().__init__()
@@ -87,6 +88,8 @@ class Bridge(QObject):
         self.context = contextfiles.ContextFiles(self.lib.path.parent)
         self.toollog = []
         self.review = None
+        # Session-scoped per-chat web authorization; never persisted.
+        self.web_allowed = set()
         self.advertised = {}
         self.caps = {}
 
@@ -611,16 +614,19 @@ class Bridge(QObject):
     def web_access(self):
         config=self.context.data.get('web',{})
         if config.get('enabled'):
-            return webtools.Web(config['provider'],self.approve_once)
+            return webtools.Web(config['provider'],
+                                lambda action,detail:self.approve_once(action,detail,web=True))
 
-    def approve_once(self,action,detail):
+    def approve_once(self,action,detail,web=False):
         # Called on the generation thread. A response is valid only for this exact review.
+        if web and self.cid and self.cid in self.web_allowed:
+            return True
         token=secrets.token_hex(16)
         done=threading.Event()
         cancel=self.cancel
-        review=dict(token=token,done=done,allowed=False)
+        review=dict(token=token,done=done,allowed=False,web=web)
         self.review=review
-        self.reviewRequested.emit(token,action,detail)
+        self.reviewRequested.emit(token,action,detail,web)
         try:
             while not cancel.is_set():
                 if done.wait(.1):
@@ -636,6 +642,28 @@ class Bridge(QObject):
         if review and review['token']==token and not review['done'].is_set():
             review['allowed']=allowed
             review['done'].set()
+
+    @Slot(str)
+    def decideAll(self,token):
+        review=self.review
+        if review and review['token']==token and review['web'] and not review['done'].is_set():
+            review['allowed']=True
+            review['done'].set()
+            if self.cid:
+                self.web_allowed.add(self.cid)
+            self.webPermissionChanged.emit()
+
+    @Slot(result=bool)
+    def webAllowed(self):
+        return bool(self.cid and self.cid in self.web_allowed)
+
+    @Slot(result=bool)
+    def revokeWeb(self):
+        if self.cid and self.cid in self.web_allowed:
+            self.web_allowed.discard(self.cid)
+            self.webPermissionChanged.emit()
+            return True
+        return False
 
     @Slot(result='QVariantMap')
     def workspace_state(self):

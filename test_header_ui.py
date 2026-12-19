@@ -59,6 +59,12 @@ class HeaderTests(unittest.TestCase):
                     property Item sidebarTrigger: null
                     property var attachedFiles: []
                     property var usage: ({label:"Context", warning:0})
+                    property bool webAllowedNow: false
+                    function refreshWebPerm() { webAllowedNow = api.webAllowed() }
+                    Connections {
+                        target: api
+                        function onWebPermissionChanged() { win.refreshWebPerm() }
+                    }
                     property alias modelMenu: menu
                     function effortLabel() { return "Low" }
                     function openChat(cid,pid) { api.act("open",{id:cid,pid:pid}) }
@@ -104,6 +110,15 @@ class HeaderTests(unittest.TestCase):
             try:
                 top = item('conversationHeader')
                 self.assertEqual([c.objectName() for c in top.childItems() if c.isVisible()], ['context'])
+                # Per-chat web authorization chip: hidden until granted, one click revokes.
+                api.web_allowed.add(cid)
+                api.webPermissionChanged.emit()
+                QTest.qWait(50)
+                self.assertTrue(item('webAllowedChip').isVisible())
+                click('webAllowedChip')
+                self.assertFalse(api.webAllowed())
+                QTest.qWait(50)
+                self.assertFalse(item('webAllowedChip').isVisible())
                 self.assertEqual(item('column').y(), api.state()['palette']['gap'])
                 win.resize(900, 700)
                 QTest.qWait(50)
