@@ -35,6 +35,8 @@ Sheet {
         onAccepted: control.action("add",{path:api.localPath(selectedFolder)})
     }
     contentItem: ScrollView {
+        // Keep the thumb draggable without painting it on hover or scroll.
+        ScrollBar.vertical.opacity: 0
         implicitHeight: form.implicitHeight
         clip: true; contentWidth: availableWidth
         ColumnLayout {
@@ -100,7 +102,7 @@ Sheet {
                 Field { id: endpoint; Layout.fillWidth: true; placeholderText: "Loopback API base" }
                 Btn { objectName: "connect"; text: "Connect"; selected: true; enabled: !win.runtimeState.working; onClicked: control.action("connect",{endpoint:endpoint.text}) }
             }
-            Caption { text: "External servers stay running when LlmUi closes."; color: win.t.muted; Layout.fillWidth: true; font.pixelSize: win.t.size-2*win.zoom }
+            Caption { text: "External servers stay running when Optime closes."; color: win.t.muted; Layout.fillWidth: true; font.pixelSize: win.t.size-2*win.zoom }
         }
     }
 }
