@@ -21,6 +21,8 @@ NAMES = ('web_search', 'web_fetch')
 BLOCKED = tuple(map(ipaddress.ip_network, (
     '64:ff9b::/96', '64:ff9b:1::/48', '2002::/16', '2001::/23', 'fec0::/10',
     '::ffff:0:0/96', '::/96', '192.0.0.0/24', '168.63.129.16/32')))
+LOOPBACK = ('127.0.0.1', '::1')
+ENTRY = 'Enter an HTTPS SearXNG /search endpoint, or a local http://127.0.0.1[:port]/search one'
 
 
 def public(address):
@@ -58,11 +60,48 @@ def parse(url):
     return p
 
 
+def loopback(value):
+    """Literal loopback HTTP /search endpoint for a local SearXNG instance.
+    A loopback-shaped value failing the form raises; any other value returns None."""
+    if not isinstance(value, str):
+        return None
+    try:
+        p = urlsplit(value)
+        host = p.hostname or ''
+        port = p.port
+    except ValueError:
+        return None
+    if host not in LOOPBACK:
+        return None
+    if (not 1 <= len(value) <= 2048 or not value.isascii() or not value.isprintable()
+            or re.search(r'[ \\]', value) or private_input(value) or p.scheme != 'http'
+            or p.username is not None or p.query or p.fragment
+            or not p.path.endswith('/search') or (port is not None and not 1 <= port <= 65535)):
+        raise ValueError(ENTRY)
+    return p
+
+
+def loopback_request(value):
+    """Validate a loopback search request URL; its query is already urlencoded."""
+    try:
+        p = urlsplit(value)
+        host = p.hostname or ''
+        port = p.port
+    except ValueError:
+        raise ValueError(ENTRY) from None
+    if (host not in LOOPBACK or p.scheme != 'http' or p.username is not None
+            or p.fragment or not p.path.endswith('/search')):
+        raise ValueError(ENTRY)
+    return p
+
+
 def endpoint(value):
     if value:
+        if loopback(value):
+            return
         p = parse(value)
         if p.scheme != 'https' or p.query or p.fragment or not p.path.endswith('/search'):
-            raise ValueError('Enter an HTTPS SearXNG /search endpoint without parameters')
+            raise ValueError(ENTRY)
 
 
 def remaining(deadline):
@@ -72,7 +111,7 @@ def remaining(deadline):
     return seconds
 
 
-def resolve(host, port, deadline):
+def resolve(host, port, deadline, loopback=False):
     # A blocking system resolver has no socket timeout. Never let a late answer initiate I/O.
     answers = queue.Queue()
     def lookup():
@@ -93,12 +132,13 @@ def resolve(host, port, deadline):
     if not rows:
         raise ValueError('DNS unavailable or public host not found')
     for _, _, _, _, addr in rows:
-        public(addr[0])
+        if not loopback:
+            public(addr[0])
     return rows
 
 
-def connect(host, port, deadline):
-    for family, kind, proto, _, addr in resolve(host, port, deadline):
+def connect(host, port, deadline, loopback=False):
+    for family, kind, proto, _, addr in resolve(host, port, deadline, loopback):
         sock = socket.socket(family, kind, proto)
         try:
             sock.settimeout(min(5, remaining(deadline)))
@@ -110,12 +150,12 @@ def connect(host, port, deadline):
     raise last
 
 
-def request(p, deadline):
+def request(p, deadline, loopback=False):
     secure = p.scheme == 'https'
     host = p.hostname
-    port = 443 if secure else 80
+    port = (p.port or 80) if loopback else (443 if secure else 80)
     conn = http.client.HTTPConnection(host, port)
-    sock = connect(host, port, deadline)
+    sock = connect(host, port, deadline, loopback)
     try:
         if secure:
             sock.settimeout(remaining(deadline))
@@ -154,12 +194,12 @@ def request(p, deadline):
         sock.close()
 
 
-def download(url, search=False):
+def download(url, search=False, loopback=False):
     deadline = time.monotonic() + TIMEOUT
     for _ in range(REDIRECTS + 1):
-        p = parse(url)
+        p = loopback_request(url) if loopback else parse(url)
         try:
-            status, headers, raw = request(p, deadline)
+            status, headers, raw = request(p, deadline, loopback)
         except TimeoutError:
             raise ValueError('Public network request timed out. Retry later.') from None
         except ssl.SSLError:
@@ -249,6 +289,7 @@ class Web:
     def __init__(self, provider, approve):
         endpoint(provider)
         self.provider = provider
+        self.local = loopback(provider) is not None
         self.approve = approve
 
     def tools(self):
@@ -260,23 +301,26 @@ class Web:
                        'Continue with next_offset in characters. Public URLs only, user approval required.',
                        'url', offset=dict(type='integer'))]
         if self.provider:
-            result.append(tool('web_search','Search public sources via SearXNG. Short public query only, '
+            source = 'the local SearXNG instance' if self.local else 'public sources via SearXNG'
+            size = 'Short query only, ' if self.local else 'Short public query only, '
+            result.append(tool('web_search', f'Search {source}. {size}'
                                'user approval required. Fetch result URLs for detail.', 'query'))
         return result
 
     def execute(self, name, args):
         if name == 'web_search':
             if not self.provider:
-                raise ValueError('Configure a public SearXNG endpoint in Settings')
+                raise ValueError('Configure a SearXNG endpoint (public HTTPS or local loopback) in Settings')
             q = args.get('query')
             if (set(args) != {'query'} or not isinstance(q,str) or not q.strip() or len(q)>300
                     or not q.isprintable() or private_input(q)):
                 raise ValueError('Use a short public query without local paths or credentials')
             url = self.provider + '?' + urlencode(dict(q=q,format='json'))
-            parse(url)
+            if not self.local:
+                parse(url)
             if not self.approve('Send public search', self.provider + '\n\n' + q):
                 raise ValueError('Search not approved. Do not retry.')
-            _, _, source = download(url, search=True)
+            _, _, source = download(url, search=True, loopback=self.local)
             try:
                 payload = json.loads(source)
                 rows = payload['results']

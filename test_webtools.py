@@ -12,6 +12,7 @@ import webtools
 
 
 PROVIDER = 'https://search.example.org/search'
+LOCAL_PROVIDER = 'http://127.0.0.1:8888/search'
 URL = 'https://docs.example.org/page'
 IP = '93.184.216.34'
 
@@ -40,7 +41,7 @@ class WebTools(unittest.TestCase):
         self.tls.wrap_socket.return_value = self.sock
         self.sock.makefile.side_effect = []
 
-    def invoke(self, name, **args):
+    def invoke(self, name, web=None, **args):
         calls = toolflow.Calls()
         raw = json.dumps(args)
         calls.feed(dict(tool_calls=[dict(index=0, id='fixture',
@@ -48,7 +49,7 @@ class WebTools(unittest.TestCase):
         calls.feed(dict(tool_calls=[dict(index=0, function=dict(name=name, arguments=raw[4:]))]), None)
         calls.feed({}, 'tool_calls')
         messages = []
-        session = toolflow.Session(None, threading.Event(), web=self.web)
+        session = toolflow.Session(None, threading.Event(), web=web or self.web)
         session.respond(messages, calls.complete(), '')
         assistant, tool = messages
         self.assertEqual(assistant['role'], 'assistant')
@@ -115,6 +116,7 @@ class WebTools(unittest.TestCase):
     def test_invalid_or_private_arguments_never_prompt_or_resolve(self):
         for url in ('file:///tmp/note', 'http://localhost', 'http://169.254.169.254/',
                     'https://[fec0::1]/', 'https://[::1]/', 'https://[::ffff:127.0.0.1]/', 'https://host.local/',
+                    'http://127.0.0.1:8888/search', 'http://[::1]:8888/',
                     'https://user:fixture@example.org/', URL + '?token%3Dfixture', URL + '?q=%2Fhome%2Ffixture',
                     'https://example.org:8080/'):
             with self.subTest(url=url):
@@ -130,13 +132,65 @@ class WebTools(unittest.TestCase):
         self.lookup.assert_not_called()
 
     def test_search_requires_configured_https_provider(self):
-        for provider in ('http://example.org/search', PROVIDER + '?q=test', URL):
+        for provider in ('http://example.org/search', 'http://localhost:8888/search',
+                         PROVIDER + '?q=test', URL):
             with self.assertRaises(ValueError):
                 webtools.Web(provider, self.approve)
         self.web = webtools.Web('', self.approve)
         self.assertEqual([t['function']['name'] for t in self.web.tools()], ['web_fetch'])
         self.denied('search', query='public')
         self.lookup.assert_not_called()
+
+    def test_endpoint_accepts_and_rejects_provider_forms(self):
+        for value in ('http://127.0.0.1:8888/search', 'http://[::1]:8888/search',
+                      'http://127.0.0.1/search', 'http://127.0.0.1:65535/search'):
+            with self.subTest(value=value):
+                self.assertIsNotNone(webtools.loopback(value))
+                webtools.endpoint(value)
+        for value in ('http://127.0.0.1:8888/search?q=x', 'http://127.0.0.1:8888/other',
+                      'https://127.0.0.1:8888/search', 'http://user@127.0.0.1:8888/search',
+                      'http://127.0.0.1:8888/search#f', 'http://127.0.0.1:0/search',
+                      'http://127.0.0.1:8888/search '):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    webtools.endpoint(value)
+        for value in ('http://127.0.0.1.evil.example/search', 'http://10.0.0.1/search',
+                      'http://[::ffff:127.0.0.1]/search'):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    webtools.endpoint(value)
+
+    def test_local_search_uses_loopback_port_without_tls(self):
+        self.lookup.return_value = [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('127.0.0.1', 8888))]
+        rows = [dict(url=URL, title='Local hit', content='Result from local SearXNG.')]
+        self.sock.makefile.side_effect = [response(json.dumps(dict(results=rows)).encode(),
+                                                  'application/json')]
+        local = webtools.Web(LOCAL_PROVIDER, self.approve)
+        result = self.invoke('search', query='test query', web=local)['untrusted_reference']
+        self.approve.assert_called_once_with('Send public search', LOCAL_PROVIDER + '\n\n' + 'test query')
+        self.assertEqual(result['provider'], LOCAL_PROVIDER)
+        self.assertEqual(result['results'][0]['title'], 'Local hit')
+        self.sock.connect.assert_called_once_with(('127.0.0.1', 8888))
+        self.tls.wrap_socket.assert_not_called()
+        request = self.sock.sendall.call_args.args[0]
+        self.assertIn(b'GET /search?q=test+query&format=json HTTP/1.1', request)
+        self.assertIn(b'Host: 127.0.0.1:8888', request)
+
+    def test_local_search_still_requires_approval(self):
+        self.approve.return_value = False
+        local = webtools.Web(LOCAL_PROVIDER, self.approve)
+        self.denied('search', query='public', web=local)
+        self.lookup.assert_not_called()
+        self.socket.assert_not_called()
+
+    def test_local_search_tool_description(self):
+        local = webtools.Web(LOCAL_PROVIDER, self.approve)
+        remote = webtools.Web(PROVIDER, self.approve)
+        def description(web):
+            return next(t['function']['description'] for t in web.tools()
+                        if t['function']['name'] == 'web_search')
+        self.assertIn('local SearXNG', description(local))
+        self.assertIn('public sources via SearXNG', description(remote))
 
     def test_mixed_dns_rejected_before_connection_including_redirects(self):
         mixed = [answer(), answer('10.0.0.1')]

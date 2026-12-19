@@ -134,7 +134,7 @@ Sheet {
             Caption {
                 visible: page.webEnabled
                 Layout.fillWidth: true; wrapMode: Text.Wrap; elide: Text.ElideNone; color: win.t.muted
-                text: "Leave blank for page retrieval only. Search requires public HTTPS SearXNG with JSON enabled. Never enter credentials."
+                text: "Leave blank for page retrieval only. Search needs a SearXNG JSON endpoint: public HTTPS, or a local http://127.0.0.1:PORT/search instance. Never enter credentials."
             }
             Caption {
                 text: "About you"; Layout.fillWidth: true; Layout.topMargin: win.t.padding
