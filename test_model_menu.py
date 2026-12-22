@@ -1,7 +1,7 @@
 """Model dropdown contents and dialog surface opacity under LiquidGlass.
 
 The dropdown must offer only model choice and reasoning effort — no
-settings or model-management shortcuts — and shared Sheet dialogs must
+general settings shortcut — and shared Sheet dialogs must
 keep an opaque base under the Kvantum artwork so LiquidGlass stays
 readable without flattening the glass artwork itself.
 """
@@ -122,9 +122,10 @@ class ModelMenuTests(UiFixture):
             self.assertFalse(self.exists(win, 'modelSettings'))
             self.assertFalse(self.exists(win, 'manageModels'))
             # Models keep their selection and availability indication.
-            self.assertEqual(self.item(win, 'modelOpt0').property('text'), 'First  ✓')
+            self.assertEqual(self.item(win, 'modelOpt0').property('text'), 'First')
             self.assertTrue(self.item(win, 'modelOpt0').property('selected'))
-            self.assertEqual(self.item(win, 'modelOpt1').property('text'), 'Second  · not running')
+            self.assertEqual(self.item(win, 'modelOpt1').property('text'), 'Second')
+            self.assertEqual(self.item(win, 'modelOpt1').property('status'), 'Available')
             # Only levels the backend advertises are offered, plus an honest Off.
             self.assertFalse(self.exists(win, 'effortXhigh'))
             self.assertTrue(self.item(win, 'effortOff').isVisible())
@@ -144,6 +145,57 @@ class ModelMenuTests(UiFixture):
             self.click(win, 'modelOpt1')
             self.assertEqual(lib.settings()['model'], 'Second')
             self.assertFalse(menu.property('visible'))
+
+    def test_shared_button_hover_focus_and_disabled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lib = Library(Path(tmp))
+            self.addCleanup(lib.close)
+            api = Bridge(lib, Path(tmp)/'themes', glass=GLASS)
+            for theme in ('Dark','Light','LiquidGlass'):
+                self.assertTrue(api.act('theme',dict(value=theme)))
+                win = self.build(api, self.FIXTURE)
+                button = self.item(win,'menuAnchor').childItems()[0]
+                background = button.property('background')
+                QTest.mouseMove(win, QPointF(400,400).toPoint())
+                QTest.qWait(20)
+                self.assertEqual(background.property('color').alpha(),0)
+                QTest.mouseMove(win, QPointF(48,15).toPoint())
+                QTest.qWait(20)
+                self.assertTrue(button.property('hovered'))
+                self.assertIn(background.property('color').alpha(),range(8,17))
+                button.forceActiveFocus(Qt.TabFocusReason)
+                self.assertTrue(button.property('visualFocus'))
+                button.setProperty('selected',True)
+                self.assertEqual(background.property('color'), QColor(api.state()['palette']['selected']))
+                button.setEnabled(False)
+                self.assertEqual(background.property('color').alpha(),0)
+                win.hide()
+
+    def test_keyboard_selection_and_effort_payload(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lib = Library(Path(tmp))
+            self.addCleanup(lib.close)
+            api = Bridge(lib, Path(tmp)/'themes')
+            endpoint = lib.settings()['endpoint']
+            lib.save(model='First')
+            api.advertised[endpoint] = ['First','Second']
+            api.caps[endpoint] = dict(supports_reasoning_effort=True,
+                                      reasoning_effort_levels=['low','future'])
+            win = self.build(api, self.FIXTURE)
+            self.click(win, 'menuAnchor')
+            self.assertTrue(self.item(win,'effortAuto').property('selected'))
+            self.assertFalse(self.exists(win,'effortFuture'))
+            self.click(win,'effortLow')
+            self.assertTrue(self.item(win,'effortLow').property('selected'))
+            self.assertIsNone(api.runtime.worker)
+            _,_,payload = lib.start(0,0,'Question')
+            self.assertEqual(payload['chat_template_kwargs'], {'reasoning_effort':'low'})
+            QTest.keyClick(win,Qt.Key_Escape)
+            self.click(win,'menuAnchor')
+            QTest.keyClick(win,Qt.Key_Down)
+            QTest.keyClick(win,Qt.Key_Return)
+            QTest.qWait(40)
+            self.assertEqual(lib.settings()['model'],'Second')
 
     def test_unsupported_backend_hides_effort_section(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -42,6 +42,9 @@ TOOL_LABELS=dict(web_search='Searching the web',web_fetch='Reading a webpage',
                  propose_memory_deletion='Proposing memory deletion')
 
 
+EFFORTS = ('low','high','xhigh')
+
+
 class Bridge(QObject):
     changed = Signal(bool)
     measurement = Signal(object)
@@ -171,28 +174,41 @@ class Bridge(QObject):
     def model_options(self):
         """Merged chooser entries: advertised ids, local profiles and the current model."""
         cfg = self.lib.settings()
+        rt = self.runtime
+        profiles = {p['path']:p for p in rt.profiles()}
+        ids = dict.fromkeys([*self.advertised.get(cfg['endpoint'], []), *profiles])
+        current = cfg['model']
+        if current == rt.served and rt.loaded_path:
+            current = rt.loaded_path
+            if rt.served != current:
+                ids.pop(rt.served, None)
+        if current not in ids:
+            ids = {current:None, **ids}
         items = []
-        seen = set()
-        for name in self.advertised.get(cfg['endpoint'], []):
-            seen.add(name)
-            items.append(dict(id=name, name=models.display(name), selected=name == cfg['model'],
-                              loaded=name == self.runtime.served))
-        for profile in self.runtime.profiles():
-            path = profile['path']
-            if path in seen:
-                continue
-            seen.add(path)
-            items.append(dict(id=path, name=models.display(path), selected=path == cfg['model'],
-                              loaded=path == self.runtime.served))
-        if cfg['model'] not in seen:
-            items.insert(0, dict(id=cfg['model'], name=models.display(cfg['model']),
-                                 selected=True, loaded=cfg['model'] == self.runtime.served))
+        for key in ids:
+            profile = profiles.get(key)
+            loaded = rt.is_loaded(key) and bool(key)
+            advertised = key in self.advertised.get(cfg['endpoint'], [])
+            items.append(dict(id=key, name=rt.profile_label(profile) if profile else models.display(key),
+                              selected=key==current, loaded=loaded, local=bool(profile), advertised=advertised,
+                              available=rt.can_load(profile) if profile else bool(key and not rt.working and not self.mid)))
         return items
+
+    @Slot(str,result=bool)
+    def chooseModel(self,key):
+        if self.mid or self.runtime.working:
+            return False
+        if key and self.runtime.is_loaded(key):
+            return self.act('selectModel',dict(value=self.runtime.served))
+        if any(p['path']==key for p in self.runtime.profiles()):
+            return self.runtime.choose(key)
+        return self.act('selectModel',dict(value=key))
 
     @Slot(result='QVariantMap')
     def effort_caps(self):
-        """Reasoning levels advertised by the connected backend; empty when unknown."""
-        return self.caps.get(self.lib.settings()['endpoint'], {})
+        caps = self.caps.get(self.lib.settings()['endpoint'], {})
+        levels = caps.get('reasoning_effort_levels') or []
+        return dict(caps, reasoning_effort_levels=[v for v in EFFORTS if v in levels])
 
     @Slot()
     def probe_caps(self):
@@ -200,6 +216,7 @@ class Bridge(QObject):
         url = self.lib.settings()['endpoint']
         if url in self.caps:
             return
+        self.caps[url] = {}
         def run():
             try:
                 root = urlsplit(url)
@@ -353,7 +370,7 @@ class Bridge(QObject):
                 client.validate(a['endpoint'])
                 if not a['model'].strip():
                     raise ValueError("Enter a model name")
-                if a.get('reasoning','') not in ('','off','low','high','xhigh'):
+                if a.get('reasoning','') not in ('','off',*EFFORTS):
                     raise ValueError("Unsupported reasoning effort")
                 if a['temperature'] and not 0<=float(a['temperature'])<=2:
                     raise ValueError("Temperature must be 0–2")
@@ -379,7 +396,7 @@ class Bridge(QObject):
             elif op=='expand':
                 l.change(op,item,value)
             elif op=='effort':
-                if value not in ('','off','low','high','xhigh'):
+                if value not in ('','off',*EFFORTS):
                     raise ValueError("Unsupported reasoning effort")
                 l.save(reasoning=value)
             elif op=='zoom':

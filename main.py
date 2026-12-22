@@ -7,7 +7,8 @@ os.environ['QT_QUICK_CONTROLS_STYLE']='Basic'
 from PySide6.QtCore import QUrl, QStandardPaths, QCoreApplication, Qt
 from PySide6.QtQuick import QQuickWindow  # register concrete QML window binding
 from PySide6.QtQml import QQmlApplicationEngine
-from PySide6.QtGui import QFontDatabase
+from PySide6.QtGui import QFontDatabase, QIcon
+from tray import ASSETS, Tray
 from PySide6.QtWidgets import QApplication, QMessageBox
 import appearance
 import native
@@ -44,6 +45,8 @@ def main():
     # only user-facing branding says Optime.
     app.setApplicationName("LlmUi")
     app.setDesktopFileName("LlmUi")
+    app.setApplicationDisplayName("Optime")
+    app.setWindowIcon(QIcon(str(ASSETS/"LlmUi.svg")))
     # Bundled OFL fonts keep typography identical on every host.
     fonts=Path(__file__).resolve().parent/'fonts'
     for path in sorted(fonts.glob('*.ttf')):
@@ -79,7 +82,11 @@ def main():
     if args.smoke:
         from smoke import run
         run(app,engine.rootObjects()[0],bridge,args.smoke)
+    tray = None if args.smoke else Tray(engine.rootObjects()[0], bridge)
     result=app.exec()
+    if tray:
+        tray.icon.hide()
+        del tray
     bridge.cancel.set()
     bridge.runtime.shutdown()
     del engine

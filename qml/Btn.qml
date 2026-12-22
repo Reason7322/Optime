@@ -23,10 +23,10 @@ Button {
     }
     background: Rectangle {
         radius: b.rounding
-        color: b.down ? win.t.active : b.primary && b.enabled ? win.t.accent :
+        color: !b.enabled ? "transparent" : b.down ? win.t.active : b.primary && b.enabled ? win.t.accent :
                b.selected ? win.t.selected : b.rowHovered ? win.t.hover : "transparent"
-        NativeSurface { element: "button"; active: b.primary || b.selected }
-        border.width: b.visualFocus ? 2 : win.s.glass && b.selected ? 1 : 0
+        NativeSurface { element: "button"; active: b.enabled && (b.primary || b.selected) }
+        border.width: b.visualFocus ? 2 : 0
         border.color: win.t.accent
     }
     ToolTip.visible: hovered && !!hint

@@ -69,9 +69,10 @@ Rectangle {
             Layout.maximumWidth: composer.width*0.4
             visible: composer.width>370*(win.s.pid && !win.s.cid ? win.zoom : 1)
             objectName: "modelButton"
-            text: win.s.cfg.name+(win.effortLabel() ? " · "+win.effortLabel() : "")+"  ⌄"
+            text: win.runtimeState?.working ? win.runtimeState.status :
+                  win.s.cfg.name+(win.effortLabel() ? " · "+win.effortLabel() : "")+"  ⌄"
             ink: win.t.muted
-            hint: "Choose model and reasoning effort"
+            hint: win.modelMenu?.visible ? "" : "Choose model and reasoning effort"
             onClicked: win.modelMenu.openFrom(this)
         }
         Btn {

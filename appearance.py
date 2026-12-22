@@ -11,13 +11,13 @@ from PySide6.QtGui import QTextDocument, QFont, QFontDatabase, QFontInfo
 
 DARK = dict(bg='#1a1918', sidebar='#171615', surface='#2e2d2b', menu='#242322',
             dialog='#232220', text='#f2f0ec', muted='#a9a49c', border='#403d39',
-            hover='#292826', selected='#35332f', active='#474440', disabled='#79756e',
+            hover='#0df2f0ec', selected='#35332f', active='#474440', disabled='#79756e',
             bubble='#302e2b', code='#131211', accent='#e0906d', onAccent='#221108',
             danger='#ff9d8a', keyword='#d4a8f0', string='#9fd6b4', number='#f0b98a',
             font='IBM Plex Sans', mono='IBM Plex Mono', size=15, radius=10, padding=12, gap=6, line=1)
 LIGHT = DARK | dict(bg='#faf9f6',sidebar='#f4f2ee',surface='#eeece7',menu='#fbfaf8',
                     dialog='#fbfaf8',text='#211f1c',muted='#6d675e',border='#ddd8d0',
-                    hover='#e9e6e0',selected='#e2ded6',active='#d6d1c7',disabled='#8e887e',
+                    hover='#0b211f1c',selected='#e2ded6',active='#d6d1c7',disabled='#8e887e',
                     bubble='#f1efe9',code='#f4f2ed',accent='#bc5b35',onAccent='#fff8f3',
                     danger='#a83a2e',keyword='#7a3fb8',string='#1c6b4a',number='#96491a')
 
@@ -49,6 +49,8 @@ def themes(directory,glass=None):
     mono=_family(CODE_FAMILIES)
     result = {name:base | dict(font=font,mono=mono) for name,base in [('Dark',DARK),('Light',LIGHT)]}
     result['LiquidGlass']=result['Dark'] | (glass or {})
+    if glass:
+        result['LiquidGlass']['hover']='#0effffff'
     errors = []
     for path in sorted(directory.glob('*.json')):
         try:

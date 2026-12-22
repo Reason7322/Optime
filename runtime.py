@@ -1,5 +1,6 @@
 """Qt coordination for optional local model ownership and idle memory maintenance."""
 import json
+from pathlib import Path
 import threading
 import re
 from PySide6.QtCore import QObject, Signal, Slot, QTimer
@@ -35,6 +36,32 @@ class Runtime(QObject):
         self.enabled=False
         self.worker=None
         self.served=''
+        self.loaded_path=''
+        self.pending_path=''
+
+    def is_loaded(self,path):
+        return path == (self.loaded_path or self.served)
+
+    def can_load(self,profile):
+        return not (self.working or self.bridge.mid or self.manager.owned()
+                    or self.is_loaded(profile['path'])) and Path(profile['path']).is_file()
+
+    def profile_label(self,profile):
+        path=profile['path']
+        label=models.display(path)
+        if label=='Local model':
+            label=Path(path).stem
+        if not Path(path).is_file():
+            label+=' · missing file'
+        return label
+
+    def choose(self,path):
+        profile=next((p for p in self.profiles() if p['path']==path),None)
+        if not profile or not self.can_load(profile):
+            self.bridge.notice.emit('Model unavailable · check the file or unload the current model first')
+            self.changed.emit()
+            return False
+        return self.action('load',profile)
 
     def profiles(self):
         found={str(p):models.profile(p) for p in (models.SWIFT,models.ORIGINAL) if p.is_file()}
@@ -223,8 +250,14 @@ class Runtime(QObject):
             elif op in ('connect','load','unload'):
                 if self.bridge.mid or self.working:
                     raise ValueError("Wait for the current operation or stop generation")
+                if op=='unload' and not self.manager.owned():
+                    raise ValueError("No owned model to unload")
+                self.pending_path=''
                 if op=='load':
+                    if self.manager.owned():
+                        raise ValueError("Unload the owned model first")
                     self.save_profile(a)
+                    self.pending_path=a['path']
                     self.manager.stop.clear()
                 if op=='connect':
                     client.validate(a['endpoint'])
@@ -264,6 +297,7 @@ class Runtime(QObject):
                 names=client.models(url)
                 if not names:
                     raise ValueError("No model advertised")
+                self.bridge.advertised[url]=names
                 name=names[0]
             self.modelResult.emit(url,name,'')
         except Exception as exc:
@@ -274,15 +308,22 @@ class Runtime(QObject):
         self.working=False
         if error:
             self.status="Unavailable · "+error
-            self.served=''
+            if not self.manager.owned():
+                self.loaded_path=self.served=''
+            self.bridge.notice.emit(self.status)
         elif url:
+            self.loaded_path=self.pending_path if self.manager.owned() else ''
+            self.bridge.caps.pop(url,None)
             self.external=not self.manager.owned()
+            if not self.external:
+                self.bridge.advertised.pop(url,None)
             self.status=('External · ' if self.external else 'Loaded · ')+name
             self.served=name
             try:
                 self.lib.save(endpoint=url,model=name,capacity='')
             except Exception as exc:
                 self.status=f"Server ready but connection preferences could not be saved · {exc}"
+                self.bridge.notice.emit(self.status)
                 self.changed.emit()
                 return
             self.bridge.changed.emit(False)
@@ -292,13 +333,14 @@ class Runtime(QObject):
                 self.monitor.start()
         else:
             self.status='Stopped'
-            self.served=''
+            self.loaded_path=self.served=''
             self.monitor.stop()
         self.changed.emit()
 
     def watch(self):
         if not self.working and not self.manager.owned():
             self.monitor.stop()
+            self.loaded_path=self.served=''
             self.status='Server exited · check llama.log'
             self.manager.unload()
             self.changed.emit()
