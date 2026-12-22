@@ -19,7 +19,9 @@ site=$lib/python3.15/site-packages
 mkdir -p "$usr"/{app,bin,plugins,qml,share/licenses} "$site"/{PySide6,shiboken6}
 # Keep the desktop ID and icon aligned with Qt and existing window rules.
 cp packaging/{AppRun,LlmUi.desktop,LlmUi.svg} "$dir/"
-ln -s LlmUi.svg "$dir/.DirIcon"
+# optime is the installed launcher icon key. Keep the Wayland class alias.
+ln -s LlmUi.svg "$dir/optime.svg"
+ln -s optime.svg "$dir/.DirIcon"
 "$bin/desktop-file-validate" "$dir/LlmUi.desktop"
 cp -L /usr/bin/python3.15 "$usr/bin/"
 printf '[Paths]\nPrefix=..\nLibraries=lib64\nPlugins=plugins\nQmlImports=qml\n' >"$usr/bin/qt.conf"
@@ -59,7 +61,8 @@ cp tray.py documents.py analysis_run.py native.py webtools.py workspace.py conte
 rsync -rltp --exclude=__pycache__ qml "$usr/app/"
 mkdir -p "$usr/app/packaging"
 cp packaging/{LlmUi,optime-symbolic}.svg "$usr/app/packaging/"
-install -Dm644 packaging/LlmUi.svg "$usr/share/icons/hicolor/scalable/apps/LlmUi.svg"
+install -Dm644 packaging/LlmUi.svg "$usr/share/icons/hicolor/scalable/apps/optime.svg"
+ln -s optime.svg "$usr/share/icons/hicolor/scalable/apps/LlmUi.svg"
 install -Dm644 packaging/optime-symbolic.svg "$usr/share/icons/hicolor/symbolic/apps/optime-symbolic.svg"
 install -Dm644 packaging/LlmUi.desktop "$usr/share/applications/LlmUi.desktop"
 ln -s ../../AppRun "$usr/bin/LlmUi"

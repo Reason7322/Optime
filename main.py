@@ -16,6 +16,11 @@ from library import Library
 from bridge import Bridge
 
 
+def profile_directory():
+    # Keep the existing Linux XDG library even though Qt now advertises Optime.
+    return Path(QStandardPaths.writableLocation(QStandardPaths.GenericDataLocation)) / 'LlmUi'
+
+
 def configure_picker():
     """Let the desktop choose the portal provider (KDE on the target host)."""
     platform = os.environ.get('QT_QPA_PLATFORM', '').split(';', 1)[0].split(':', 1)[0]
@@ -41,9 +46,8 @@ def main():
     QQuickWindow.setTextRenderType(QQuickWindow.TextRenderType.QtTextRendering)
     QQuickWindow.setDefaultAlphaBuffer(True)
     app=QApplication([sys.argv[0]])
-    # The stored application name keeps existing profile directories reachable;
-    # only user-facing branding says Optime.
-    app.setApplicationName("LlmUi")
+    # Qt exports applicationName as the StatusNotifierItem Title and Id.
+    app.setApplicationName("Optime")
     app.setDesktopFileName("LlmUi")
     app.setApplicationDisplayName("Optime")
     app.setWindowIcon(QIcon(str(ASSETS/"LlmUi.svg")))
@@ -56,7 +60,7 @@ def main():
         import models
         models.SWIFT=args.smoke/"absent-swift.gguf"
         models.ORIGINAL=args.smoke/"absent-original.gguf"
-    directory = args.smoke or args.library or Path(QStandardPaths.writableLocation(QStandardPaths.AppDataLocation))
+    directory = args.smoke or args.library or profile_directory()
     try:
         lib=Library(directory)
     except Exception as exc:

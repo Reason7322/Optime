@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import sys
 import traceback
+import tempfile
 
 root = Path(sys.executable).resolve().parents[1]
 assert (root/'app/main.py').is_file()
@@ -26,8 +27,11 @@ socket.create_connection = forbidden
 socket.socket.connect = forbidden
 home = Path.home()
 assert (home/'optime-probe').is_file()
-assert not (home/'library').exists()
-sys.argv = ['Optime','--library',str(home/'library')]
+# The wrapper supplies an empty HOME and no inherited XDG data override.
+assert 'XDG_DATA_HOME' not in os.environ
+profile = home/'.local/share/LlmUi'
+assert not profile.exists()
+sys.argv = ['Optime']
 
 
 class Probe(main.Tray):
@@ -46,7 +50,18 @@ class Probe(main.Tray):
     def check_window(self):
         win, api = self.window, self.bridge
         print('platform',self.app.platformName(),'tray',self.available(),'glass',bool(api.glass),flush=True)
-        assert not self.app.windowIcon().pixmap(64).isNull()
+        assert api.lib.path.parent == profile
+        assert self.app.applicationName() == self.app.applicationDisplayName() == 'Optime'
+        assert self.app.desktopFileName() == 'LlmUi'
+        from PySide6.QtGui import QIcon
+        def pixels(icon):
+            image = icon.pixmap(64).toImage()
+            assert not image.isNull()
+            return image
+        expected = pixels(QIcon(str(root.parent/'.DirIcon')))
+        assert pixels(self.app.windowIcon()) == pixels(win.icon()) == expected
+        assert pixels(self.icon.icon()) != expected
+        print('Qt window and AppImage icons match, tray distinct, profile',profile,flush=True)
         lib = api.lib
         lib.save(model='Aster',reasoning='low',endpoint='http://127.0.0.1:1/v1')
         api.caps[lib.settings()['endpoint']] = dict(supports_reasoning_effort=True,
@@ -95,9 +110,30 @@ class Probe(main.Tray):
                           if line.startswith('org.kde.StatusNotifierWatcher ')),flush=True)
                 assert len(items)==1
                 assert len(clients_for_probe)==1 and clients_for_probe[0]['mapped']
+                assert clients_for_probe[0]['class']=='LlmUi'
                 assert clients_for_probe[0]['fullscreen']==(2 if step=='fullscreen' else 0)
                 return items[0].split('/')[0],env
             service,env = report('initial')
+            def property_value(name):
+                # Qt must continue dispatching D-Bus requests while busctl waits.
+                with tempfile.TemporaryFile() as output:
+                    proc = subprocess.Popen(['busctl','--user','--json=short','get-property',
+                        service,'/StatusNotifierItem','org.kde.StatusNotifierItem',name],
+                        env=env,stdout=output)
+                    while proc.poll() is None:
+                        QTest.qWait(20)
+                    assert proc.returncode==0
+                    output.seek(0)
+                    return json.load(output)['data']
+
+            def check_brand():
+                title = property_value('Title')
+                tip = property_value('ToolTip')
+                print('SNI',property_value('Id'),title,tip[-2:],flush=True)
+                assert title==property_value('Id')=='Optime'
+                assert (tip[-1] or tip[-2])=='Optime · '+api.runtime.status
+
+            check_brand()
             # Only the panel strip on the target 2048 logical pixel desktop.
             if os.environ.get('OPTIME_CHECK_PANEL')=='1':
                 subprocess.run(['grim','-g','1350,0 698x40',str(home/'panel.png')],
@@ -129,11 +165,13 @@ class Probe(main.Tray):
             manager.ready.return_value = ('http://127.0.0.1:1/v1','Test profile')
             activate('Test profile')
             QTest.qWait(250)
+            check_brand()
             manager.start.assert_called_once_with(models.profile(file))
             layout = dbus(menu,'com.canonical.dbusmenu.GetLayout','0','2',"['label','toggle-state']")
             assert "'toggle-state': <1>" in layout
             activate('Unload model')
             QTest.qWait(250)
+            check_brand()
             manager.unload.assert_called_once()
             assert not api.runtime.working and not api.runtime.served
             for i in range(2):
