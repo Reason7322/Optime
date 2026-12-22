@@ -66,11 +66,6 @@ Popup {
             Layout.fillWidth: true; wrapMode: Text.Wrap; color: win.t.muted; font.pixelSize: win.t.size-1*win.zoom
             text: "The selected model is not running. Loading stays an explicit action."
         }
-        Btn {
-            visible: menu.options.some(o=>o.selected && !o.loaded)
-            objectName: "manageModels"; text: "Open local models"; selected: true
-            onClicked: { menu.close(); win.modelsPage.open() }
-        }
         ColumnLayout {
             visible: !!(menu.caps.supports_reasoning_effort && menu.caps.reasoning_effort_levels?.length)
             Layout.fillWidth: true
@@ -94,11 +89,6 @@ Popup {
                     }
                 }
             }
-        }
-        Rectangle { Layout.fillWidth: true; height: win.t.line; color: win.t.border }
-        Btn {
-            objectName: "modelSettings"; text: "Model & server settings…"; selected: true
-            onClicked: { menu.close(); win.preferences.open() }
         }
     }
 }

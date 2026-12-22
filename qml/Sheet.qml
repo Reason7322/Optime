@@ -13,7 +13,10 @@ Popup {
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
     background: Rectangle {
         radius: win.t.radius*1.6
-        color: win.s.glass ? "transparent" : win.t.dialog
+        // Opaque base under the Kvantum artwork: dialogs stay readable under
+        // LiquidGlass while the artwork still paints its glass texture,
+        // border and palette on top.
+        color: win.t.dialog
         NativeSurface { element: "dialog" }
         border.color: win.t.border
         border.width: win.t.line
