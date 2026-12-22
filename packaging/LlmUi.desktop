@@ -1,6 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Optime
+X-AppImage-Version=1.2
 GenericName=Local chat assistant
 Comment=Chat with local language models
 Exec=LlmUi

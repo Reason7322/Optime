@@ -48,6 +48,7 @@ def main():
     app=QApplication([sys.argv[0]])
     # Qt exports applicationName as the StatusNotifierItem Title and Id.
     app.setApplicationName("Optime")
+    app.setApplicationVersion("1.2")
     app.setDesktopFileName("LlmUi")
     app.setApplicationDisplayName("Optime")
     app.setWindowIcon(QIcon(str(ASSETS/"LlmUi.svg")))
