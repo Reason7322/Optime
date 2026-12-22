@@ -756,7 +756,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap; elide: Text.ElideNone
                 text: ({backup:"Save a new SQLite backup including settings and prompts.",
-                    restore:"Restore a trusted LlmUi backup into an empty library. This replaces preferences.",
+                    restore:"Restore a trusted Optime backup into an empty library. This replaces preferences.",
                     import:"Read Codex JSONL, gzip, zstd, a threads index or an archive folder. Imported chats are read-only.",
                     export:"Save “"+(files.exportTarget?.title || win.s.chat.title || "this conversation")+"” as JSON including historical prompts."})[files.op]
             }

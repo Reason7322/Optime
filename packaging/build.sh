@@ -17,6 +17,7 @@ usr=$dir/usr
 lib=$usr/lib64
 site=$lib/python3.15/site-packages
 mkdir -p "$usr"/{app,bin,plugins,qml,share/licenses} "$site"/{PySide6,shiboken6}
+# Keep the desktop ID and icon aligned with Qt and existing window rules.
 cp packaging/{AppRun,LlmUi.desktop,LlmUi.svg} "$dir/"
 ln -s LlmUi.svg "$dir/.DirIcon"
 "$bin/desktop-file-validate" "$dir/LlmUi.desktop"

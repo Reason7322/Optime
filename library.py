@@ -108,7 +108,7 @@ class Library(ArchiveWriter):
     def validate(db):
         if (db.execute("pragma application_id").fetchone()[0] != 1280068949 or
                 db.execute("pragma user_version").fetchone()[0] not in (1,2,3,4)):
-            raise ValueError("Expected a LlmUi database")
+            raise ValueError("Expected an Optime database")
 
     def one(self, sql, *args):
         row = self.run(sql, args).fetchone()
