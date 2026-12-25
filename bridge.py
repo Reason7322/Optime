@@ -6,6 +6,7 @@ import contextfiles
 import memory
 import metrics
 import models
+import inference
 from runtime import Runtime
 import threading
 import toolflow
@@ -372,10 +373,7 @@ class Bridge(QObject):
                     raise ValueError("Enter a model name")
                 if a.get('reasoning','') not in ('','off',*EFFORTS):
                     raise ValueError("Unsupported reasoning effort")
-                if a['temperature'] and not 0<=float(a['temperature'])<=2:
-                    raise ValueError("Temperature must be 0–2")
-                if a['max_tokens'] and not 1<=int(a['max_tokens'])<=10000000:
-                    raise ValueError("Enter a positive token limit")
+                inference.generation(a)
                 if 'warnings' in a:
                     cuts=[int(x) for x in a['warnings'].split(',')]
                     if len(cuts)!=3 or cuts!=sorted(set(cuts)) or min(cuts)<1 or max(cuts)>100:
@@ -385,6 +383,13 @@ class Bridge(QObject):
                 if a['endpoint']!=l.settings()['endpoint'] or a['model']!=l.settings()['model']:
                     self.runtime.pause()
                     self.runtime.enabled=False
+                # A profile snapshot belongs to the owned connection. Saving
+                # instructions must not copy it into unrelated server settings.
+                current=l.settings()
+                if l.local_generation and all(a.get(k,current[k])==current[k] for k in inference.SAMPLING):
+                    a={k:v for k,v in a.items() if k not in inference.SAMPLING}
+                else:
+                    l.local_generation=None
                 l.save(**a)
             elif op=='search':
                 self.query=value
@@ -411,8 +416,8 @@ class Bridge(QObject):
                 if not isinstance(value,str) or not value.strip():
                     raise ValueError("Choose a model")
                 l.save(model=value.strip())
-                if self.runtime.served and value.strip()!=self.runtime.served:
-                    self.notice.emit("Model selected · it is not running. Load it under Settings → Models.")
+                if self.runtime.served and value.strip()!=self.runtime.served and value.strip() not in self.advertised.get(l.settings()['endpoint'],[]):
+                    self.notice.emit("Model selected · it is not running. Load it under Settings → Advanced → Local models.")
             elif self.mid:
                 raise ValueError("Stop the current response first")
             elif op=='removeSource':

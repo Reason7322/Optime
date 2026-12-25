@@ -9,6 +9,7 @@ import threading
 import time
 from pathlib import Path
 import client
+import inference
 
 ROOT=Path.home()/'Models'
 SERVER=ROOT/'llama.cpp/llama-b12973/llama-server'
@@ -47,14 +48,16 @@ def profile(path):
 
 
 def validate(cfg):
+    cfg=inference.expanded(cfg)
     p=Path(cfg['path'])
     if not p.is_absolute() or p.suffix.lower()!='.gguf' or p.is_symlink() or not p.is_file():
         raise ValueError("Choose an existing GGUF file")
-    for k,lo,hi in [('context',512,1048576),('port',1024,65535),('threads',1,128),('moe',0,256),('gpu',0,999)]:
+    for k,lo,hi in [('context',512,1048576),('port',1024,65535),('threads',1,128),('moe',0,256),('gpu',0,999),('batch',1,1048576),('micro',1,1048576)]:
         if type(cfg[k]) is float and cfg[k].is_integer():
             cfg[k]=int(cfg[k])
         if type(cfg[k]) is not int or not lo<=cfg[k]<=hi:
             raise ValueError(f"{k} must be {lo}–{hi}")
+    inference.validate(cfg)
     return cfg
 
 
@@ -70,18 +73,27 @@ def discover(path):
 
 
 def command(cfg):
-    validate(cfg)
+    cfg=validate(cfg)
     threads=str(cfg['threads'])
-    args=[str(SERVER),'-m',cfg['path'],'--load-mode','mmap','--lazy-mode','on',
-          '-ngl',str(cfg['gpu']),'-c',str(cfg['context']),'-fa','on','-b','512','-ub','256',
-          '-np','1','-t',threads,'-tb',threads,'--jinja','--host','127.0.0.1','--port',str(cfg['port'])]
+    args=[cfg['executable'] or str(SERVER),'-m',cfg['path']]
+    for key,flag in [('mapping','--load-mode'),('lazy','--lazy-mode'),('gpu','-ngl'),
+                     ('context','-c'),('flash','-fa'),('batch','-b'),('micro','-ub')]:
+        if cfg[key]!='':
+            args.extend([flag,str(cfg[key])])
+    args+=['-np','1','-t',threads,'-tb',str(cfg['batch_threads'] or threads),
+           '--jinja','--host','127.0.0.1','--port',str(cfg['port'])]
     if cfg['moe']:
         args+=['--n-cpu-moe',str(cfg['moe'])]
-    if cfg['reasoning']:
-        args+=['-ot','per_layer_token_embd=CPU','--cache-type-k','q4_0','--cache-type-v','q4_0',
-               '--reasoning','on','--temp','1.0','--top-p','0.95','--top-k','20','--min-p','0.0',
-               '--presence-penalty','0.0','--repeat-penalty','1.0']
-    return args
+    if cfg['embedding']:
+        args+=['-ot','per_layer_token_embd=CPU']
+    for key,flag in [('cache_k','--cache-type-k'),('cache_v','--cache-type-v'),('thinking','--reasoning')]:
+        if cfg[key]:
+            args.extend([flag,cfg[key]])
+    for key,(_,_,_,flag,_) in inference.SAMPLING.items():
+        value=cfg['sampling'].get(key,'')
+        if flag and value!='':
+            args.extend([flag,str(value)])
+    return args+list(inference.custom(cfg['extra']))
 
 
 def other_server():
@@ -104,12 +116,17 @@ def other_server():
     return False
 
 
-def available(cfg):
+def free_memory(cfg):
     ram=int(next(x.split()[1] for x in Path('/proc/meminfo').read_text().splitlines() if x.startswith('MemAvailable:')))*1024
     gpu=0
     if cfg['gpu']:
         for total in Path('/sys/class/drm').glob('card*/device/mem_info_vram_total'):
             gpu=max(gpu,int(total.read_text())-int(total.with_name('mem_info_vram_used').read_text()))
+    return ram,gpu
+
+
+def available(cfg):
+    ram,gpu=free_memory(cfg)
     if ram+gpu<Path(cfg['path']).stat().st_size+2*1024**3:
         raise ValueError("Insufficient available RAM + VRAM for weights and headroom")
 
@@ -122,6 +139,7 @@ class Manager:
         self.guard=threading.Lock()
         self.stop=threading.Event()
         self.endpoint=''
+        self.last_args=[]
 
     def owned(self):
         return self.child is not None and self.child.poll() is None
@@ -134,9 +152,7 @@ class Manager:
                 self.lock.close()
                 self.lock=None
             args=command(cfg)
-            if not os.access(SERVER,os.X_OK):
-                raise ValueError(f"Missing llama-server at {SERVER}")
-            lock=open(SERVER,'rb')
+            lock=open(cfg.get('executable') or SERVER,'rb')
             try:
                 fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
                 pid=other_server()
@@ -146,7 +162,7 @@ class Manager:
                 with socket.socket() as test:
                     test.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
                     try:
-                        test.bind(('127.0.0.1',cfg['port']))
+                        test.bind(('127.0.0.1',int(cfg['port'])))
                         test.listen(1)
                     except OSError as exc:
                         if exc.errno!=errno.EADDRINUSE:
@@ -154,16 +170,18 @@ class Manager:
                         raise ValueError(f"Loopback port {cfg['port']} is in use. "
                                          "Choose another port or verify the endpoint with Connect.") from exc
                 available(cfg)
+                inference.check(args)
                 # Do not let the AppImage's bundled libraries override the Vulkan build.
-                env={k:v for k,v in os.environ.items() if not k.startswith(('LD_','LLAMA_ARG_','PYTHON','QT_','QML'))}
+                env=inference.environment()
                 if self.stop.is_set():
                     raise ValueError("Loading cancelled")
                 logfd=os.open(self.folder/'llama.log',os.O_WRONLY|os.O_CREAT|os.O_TRUNC|os.O_NOFOLLOW,0o600)
                 with os.fdopen(logfd,'wb') as log:
                     self.child=subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=log,
                         stderr=subprocess.STDOUT,env=env,start_new_session=True)
+                self.last_args=args
                 self.lock=lock
-                self.endpoint=f"http://127.0.0.1:{cfg['port']}/v1"
+                self.endpoint=f"http://127.0.0.1:{int(cfg['port'])}/v1"
             except Exception:
                 lock.close()
                 raise

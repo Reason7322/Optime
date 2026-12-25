@@ -1,5 +1,6 @@
 """Private, single-writer library. A turn starts and ends in separate commits."""
 from contextlib import contextmanager
+import inference
 import attachments
 import documents
 import memory
@@ -28,7 +29,7 @@ PRAGMA user_version=1;
 COMMIT;
 """
 DEFAULTS = dict(endpoint="http://127.0.0.1:8080/v1", model="local", prompt="",
-                temperature="", max_tokens="", theme="Dark", warnings="75,90,95", capacity="", memory="on",
+                **dict.fromkeys(inference.SAMPLING,""), theme="Dark", warnings="75,90,95", capacity="", memory="on",
                 reasoning="", zoom="")
 
 
@@ -130,11 +131,17 @@ class Library(ArchiveWriter):
         finally:
             conn.close()
 
+    local_generation=None
+
     def settings(self):
         values = {k: json.loads(v) for k, v in self.run("select * from settings")}
         if any(k not in DEFAULTS or not isinstance(v, str) for k, v in values.items()):
             raise ValueError("Invalid preferences")
-        return DEFAULTS | values
+        cfg=DEFAULTS | values
+        if self.local_generation and self.local_generation[:2]==(cfg['endpoint'],cfg['model']):
+            overrides=self.local_generation[2]
+            cfg.update({k:overrides[k] for k in inference.SAMPLING if k in overrides})
+        return cfg
 
     def save(self, **values):
         with self.db:
@@ -409,9 +416,7 @@ class Library(ArchiveWriter):
             payload=dict(model=cfg['model'],stream=True,messages=messages)
             if not document and extra and extra.get('tools'):
                 payload['tools']=extra['tools']
-            for k,cast in [('temperature',float),('max_tokens',int)]:
-                if cfg[k]!='':
-                    payload[k]=cast(cfg[k])
+            payload.update(inference.generation(cfg))
             # Reasoning effort maps to the template knobs the backend actually
             # supports; unsupported levels are never offered by the UI.
             effort=cfg.get('reasoning','')

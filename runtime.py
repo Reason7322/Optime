@@ -1,5 +1,8 @@
 """Qt coordination for optional local model ownership and idle memory maintenance."""
 import json
+import os
+import shlex
+import inference
 from pathlib import Path
 import threading
 import re
@@ -38,6 +41,7 @@ class Runtime(QObject):
         self.served=''
         self.loaded_path=''
         self.pending_path=''
+        self.pending_generation={}
 
     def is_loaded(self,path):
         return path == (self.loaded_path or self.served)
@@ -67,12 +71,88 @@ class Runtime(QObject):
         found={str(p):models.profile(p) for p in (models.SWIFT,models.ORIGINAL) if p.is_file()}
         for path,cfg in self.lib.run('select path,config from profiles'):
             found[path]=json.loads(cfg)
-        return list(found.values())
+        return [inference.expanded(p) for p in found.values()]
+
+    @Slot(str,result='QVariantMap')
+    def defaults(self,path):
+        return inference.expanded(models.profile(Path(path)))
+
+    @Slot(bool,result='QVariantMap')
+    def tuning(self,on):
+        return inference.defaults(on)
+
+    @Slot('QVariantMap',result=str)
+    def preview(self,cfg):
+        try:
+            return shlex.join(models.command(cfg))
+        except Exception as exc:
+            return str(exc)
+
+    @Slot('QVariantMap',result=str)
+    def diagnostics(self,cfg):
+        result=[]
+        try:
+            args=models.command(cfg)
+            inference.check(args)
+            result.append('Launch options advertised by this executable.')
+            ram,gpu=models.free_memory(cfg)
+            result.append(f'Available RAM {ram/2**30:.1f} GiB · VRAM counted by the loader {gpu/2**30:.1f} GiB')
+            size=Path(cfg['path']).stat().st_size/2**30
+            result.append(f'Weights on disk {size:.1f} GiB · rough combined RAM + VRAM budget {size+2:.1f} GiB including 2 GiB headroom. KV and scratch space may need more. Device split unknown.')
+        except Exception as exc:
+            result.append(str(exc))
+        if self.manager.last_args:
+            result.append('Last owned launch\n'+shlex.join(self.manager.last_args))
+        try:
+            with (self.manager.folder/'llama.log').open('rb') as stream:
+                stream.seek(max(0,os.fstat(stream.fileno()).st_size-65536))
+                lines=stream.read().decode(errors='replace').splitlines()
+            allocations=[line for line in lines if re.search(r'buffer size|memory breakdown|MiB|GiB',line,re.I)]
+            result.append('Reported in local log (may be from an earlier run)\n'+
+                          ('\n'.join(allocations[-20:]) or 'No allocation lines found'))
+            result.append('Local log · last 40 lines\n'+'\n'.join(lines[-40:])[-8000:])
+        except OSError:
+            result.append('No readable local server log.')
+        return '\n\n'.join(result)
+
+    def preset(self,op,cfg,name=''):
+        cfg={k:v for k,v in cfg.items() if k not in ('active','presets')}
+        path=cfg['path']
+        stored=next((p for p in self.profiles() if p['path']==path),self.defaults(path))
+        current=stored.pop('active','Default')
+        presets=stored.pop('presets',None) or {current:stored}
+        name=name.strip()
+        if op in ('create','duplicate','rename'):
+            if not name or len(name)>64 or name in presets:
+                raise ValueError('Enter a unique profile name (1–64 characters)')
+            if op=='create':
+                presets[name]=models.validate(cfg)
+            elif op=='duplicate':
+                presets[name]=presets[current]
+            else:
+                presets[name]=presets.pop(current)
+            current=name
+        elif op=='delete':
+            if len(presets)==1:
+                raise ValueError('Keep one profile or restore defaults')
+            del presets[current]
+            current=next(iter(presets))
+        elif op=='select':
+            if name not in presets:
+                raise ValueError('Profile no longer exists')
+            current=name
+        elif op=='save':
+            presets[current]=models.validate(cfg)
+        else:
+            raise ValueError('Unknown profile action')
+        record=dict(presets[current],path=path,active=current,presets=presets)
+        with self.lib.db:
+            self.lib.run('insert or replace into profiles values(?,?)',(path,json.dumps(record)))
 
     @Slot(result='QVariantMap')
     def info(self):
         latest=self.lib.run('select mid,reason from memory_issues order by updated desc limit 1').fetchone()
-        return dict(profiles=self.profiles(),status=self.status,working=self.working,
+        return dict(profiles=self.profiles(),server=str(models.SERVER),loaded=self.loaded_path,status=self.status,working=self.working,
                     owned=self.manager.owned(),memoryStatus=self.memoryStatus,
                     waiting=self.lib.one('select count(*) from pending where attempts<3')[0],
                     legacy=self.lib.one('select count(*) from pending where attempts>=3 and mid not in (select mid from memory_issues)')[0],
@@ -225,10 +305,12 @@ class Runtime(QObject):
         self.schedule(1000)
 
     def save_profile(self,cfg,replace=True):
+        if replace:
+            self.preset('save',cfg)
+            return
         models.validate(cfg)
         with self.lib.db:
-            verb='replace' if replace else 'ignore'
-            self.lib.run(f'insert or {verb} into profiles values(?,?)',(cfg['path'],json.dumps(cfg)))
+            self.lib.run('insert or ignore into profiles values(?,?)',(cfg['path'],json.dumps(cfg)))
 
     @Slot(str,'QVariantMap',result=bool)
     def action(self,op,a):
@@ -245,6 +327,8 @@ class Runtime(QObject):
             elif op=='add':
                 for cfg in models.discover(a['path']):
                     self.save_profile(cfg,False)
+            elif op=='preset':
+                self.preset(a['operation'],a['config'],a.get('name',''))
             elif op=='save':
                 self.save_profile(a)
             elif op in ('connect','load','unload'):
@@ -256,7 +340,9 @@ class Runtime(QObject):
                 if op=='load':
                     if self.manager.owned():
                         raise ValueError("Unload the owned model first")
+                    a=models.validate(a)
                     self.save_profile(a)
+                    self.pending_generation=a.get('generation',{})
                     self.pending_path=a['path']
                     self.manager.stop.clear()
                 if op=='connect':
@@ -313,6 +399,7 @@ class Runtime(QObject):
             self.bridge.notice.emit(self.status)
         elif url:
             self.loaded_path=self.pending_path if self.manager.owned() else ''
+            self.lib.local_generation=(url,name,self.pending_generation) if self.loaded_path else None
             self.bridge.caps.pop(url,None)
             self.external=not self.manager.owned()
             if not self.external:
@@ -332,7 +419,9 @@ class Runtime(QObject):
             if not self.external:
                 self.monitor.start()
         else:
+            self.lib.local_generation=None
             self.status='Stopped'
+            self.bridge.changed.emit(False)
             self.loaded_path=self.served=''
             self.monitor.stop()
         self.changed.emit()
@@ -341,7 +430,9 @@ class Runtime(QObject):
         if not self.working and not self.manager.owned():
             self.monitor.stop()
             self.loaded_path=self.served=''
+            self.lib.local_generation=None
             self.status='Server exited · check llama.log'
+            self.bridge.changed.emit(False)
             self.manager.unload()
             self.changed.emit()
 

@@ -69,7 +69,8 @@ def exercise():
     assert rt.working and not bridge.chooseModel(str(file))
     rt.worker.join(1)
     QTest.qWait(20)
-    manager.start.assert_called_once_with(profile)
+    manager.start.assert_called_once_with(rt.profiles()[0])
+    assert all(manager.start.call_args.args[0][k]==v for k,v in profile.items())
     assert tray.load.actions()[0].isChecked() and tray.unload.isEnabled()
     assert bridge.model_options()[0]['loaded'] and lib.settings()['model']=='alias'
     assert bridge.act('effort',{'value':'low'})

@@ -1,4 +1,4 @@
-"""Exercise the Local models sheet offscreen without a model runtime."""
+"""Exercise the Advanced model list offscreen without a model runtime."""
 import os
 import time
 from pathlib import Path
@@ -11,6 +11,9 @@ from PySide6.QtQuick import QQuickWindow
 from PySide6.QtTest import QTest
 
 from appearance import DARK
+from bridge import Bridge
+from library import Library
+import tempfile
 
 
 class ModelsPanelTests(unittest.TestCase):
@@ -20,6 +23,13 @@ class ModelsPanelTests(unittest.TestCase):
         if app.platformName() != 'offscreen':
             self.skipTest('Requires offscreen Qt')
         engine = QQmlEngine()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        lib = Library(Path(tmp.name)/'profile')
+        self.addCleanup(lib.close)
+        api = Bridge(lib, Path(tmp.name)/'themes')
+        engine.rootContext().setContextProperty('api',api)
+        engine.rootContext().setContextProperty('control',api.runtime)
         component = QQmlComponent(engine)
         component.setData(b'''
             import QtQuick
@@ -29,12 +39,20 @@ class ModelsPanelTests(unittest.TestCase):
                 width: 900; height: 600
                 property real zoom: 1
                 property var t
-                property var s: ({glass:false, cfg:{endpoint:""}})
+                property var s: ({glass:false, cfg:{endpoint:"",name:"Mock"}})
                 property var runtimeState
                 property Item view: panel.contentItem
                 property Item bar: view.ScrollBar.vertical
                 property Item flick: view.contentItem
-                ModelsPanel { id: panel }
+                Sheet {
+                    id: panel
+                    contentItem: ScrollView {
+                        clip: true
+                        contentWidth: availableWidth
+                        ScrollBar.vertical.opacity: 0
+                        Advanced { width: parent.width }
+                    }
+                }
                 onVisibleChanged: if (visible) panel.open()
             }
         ''', QUrl.fromLocalFile(str(Path(__file__).resolve().parent/'qml/Fixture.qml')))
@@ -92,7 +110,7 @@ class ModelsPanelTests(unittest.TestCase):
             QTest.mouseRelease(win, Qt.LeftButton, Qt.NoModifier, bottom)
             self.assertTrue(flick.property('atYEnd'))
             footer = flick.property('contentItem').childItems()[0].childItems()[-1]
-            self.assertEqual(footer.property('text'), 'External servers stay running when Optime closes.')
+            self.assertEqual(footer.property('title'), 'Diagnostics')
             self.assertGreaterEqual(footer.mapToItem(flick, QPointF()).y(), 0)
             self.assertLessEqual(footer.mapToItem(flick, QPointF(0, footer.height())).y(), flick.height()+1)
         finally:

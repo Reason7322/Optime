@@ -57,7 +57,7 @@ while read -r dep; do
     esac
     cp -L "$dep" "$lib/"
 done <"$work/libs"
-cp tray.py documents.py analysis_run.py native.py webtools.py workspace.py contextfiles.py toolflow.py attachments.py metrics.py memory.py models.py runtime.py main.py appearance.py library.py bridge.py client.py archive.py smoke.py "$usr/app/"
+cp inference.py tray.py documents.py analysis_run.py native.py webtools.py workspace.py contextfiles.py toolflow.py attachments.py metrics.py memory.py models.py runtime.py main.py appearance.py library.py bridge.py client.py archive.py smoke.py "$usr/app/"
 rsync -rltp --exclude=__pycache__ qml "$usr/app/"
 mkdir -p "$usr/app/packaging"
 cp packaging/{LlmUi,optime-symbolic}.svg "$usr/app/packaging/"

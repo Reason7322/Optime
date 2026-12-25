@@ -74,7 +74,6 @@ def main():
         import contextfiles
         bridge.context=contextfiles.ContextFiles(directory,home=directory)
         bridge.context.data=dict(roots=[],instructions=[])
-    app.installEventFilter(bridge)
     engine=QQmlApplicationEngine()
     if glass:
         engine.addImageProvider("kvantum",glass)
@@ -87,6 +86,8 @@ def main():
     if args.smoke:
         from smoke import run
         run(app,engine.rootObjects()[0],bridge,args.smoke)
+    # Intercept Ctrl+wheel before Qt dispatches to individual QML items.
+    engine.rootObjects()[0].installEventFilter(bridge)
     tray = None if args.smoke else Tray(engine.rootObjects()[0], bridge)
     result=app.exec()
     if tray:

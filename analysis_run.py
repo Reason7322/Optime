@@ -5,6 +5,7 @@ import json
 import attachments
 import client
 import metrics
+import inference
 
 
 def encode(value):
@@ -33,7 +34,7 @@ class Analysis:
         # Restore only the chat fields we authored. Imported backups cannot
         # add tool definitions or select a different network destination.
         self.base={k:v for k,v in json.loads(stored).items() if k in
-                   ('model','messages','temperature','max_tokens','chat_template_kwargs','stream')}
+                   ('model','messages',*inference.SAMPLING,'chat_template_kwargs','stream')}
         if self.base['model']!=cfg['model']:
             raise ValueError("Select the original model to resume this analysis")
         self.url=cfg['endpoint']

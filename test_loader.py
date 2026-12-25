@@ -55,7 +55,7 @@ class LoaderTests(unittest.TestCase):
             listener.bind(('127.0.0.1',0))
             listener.listen()
             port = listener.getsockname()[1]
-            with (patch('models.SERVER',Path(sys.executable)),patch('models.command'),
+            with (patch('inference.check'),patch('models.SERVER',Path(sys.executable)),patch('models.command'),
                   patch('models.available'),patch('models.other_server',return_value=False),
                   patch('models.subprocess.Popen') as spawn):
                 with self.assertRaisesRegex(ValueError, 'port .*in use'):

@@ -9,13 +9,9 @@ Sheet {
     height: Math.min(parent.height-40,600*win.zoom)
     padding: Math.min(24*win.zoom,width*0.04,height*0.032)
     readonly property bool compact: width<760*win.zoom
-    readonly property var categories: ["Appearance","Models","Memory","Instructions","Advanced"]
+    readonly property var categories: ["Appearance","Memory","Instructions","Advanced"]
     property int page: 0
-    property var choices: []
-    readonly property bool dirty: instructions.text!==win.s.cfg.prompt
-        || endpoint.text!==win.s.cfg.endpoint || modelName.text!==win.s.cfg.model
-        || temperature.text!==win.s.cfg.temperature || tokens.text!==win.s.cfg.max_tokens
-        || capacity.text!==win.s.cfg.capacity || warnings.text!==win.s.cfg.warnings
+    readonly property bool dirty: instructions.text!==win.s.cfg.prompt || advanced.dirty
     // A tab stop below the fold must scroll into view on small displays.
     function revealFocus() {
         const item=win.activeFocusItem
@@ -37,18 +33,8 @@ Sheet {
     onAboutToShow: {
         page=0
         scroll.contentItem.contentY=0
-        endpoint.text=win.s.cfg.endpoint
-        modelName.text=win.s.cfg.model
-        temperature.text=win.s.cfg.temperature
-        tokens.text=win.s.cfg.max_tokens
         instructions.text=win.s.cfg.prompt
-        warnings.text=win.s.cfg.warnings
-        capacity.text=win.s.cfg.capacity
-        choices=[]
-    }
-    Connections {
-        target: api
-        function onDiscovered(url,names) { if (url===endpoint.text) panel.choices=names }
+        advanced.reset()
     }
     component LabelText: Caption {
         Layout.fillWidth: true
@@ -77,21 +63,6 @@ Sheet {
         }
         Caption { text: Math.round(slider.value)+"%"; Layout.preferredWidth: 52*win.zoom }
     }
-    component Setting: ColumnLayout {
-        property alias label: caption.text
-        property alias field: entry
-        Layout.fillWidth: true
-        spacing: win.t.gap
-        Caption { id: caption; Layout.fillWidth: true; wrapMode: Text.Wrap }
-        Field { id: entry; Layout.fillWidth: true; Layout.minimumWidth: 0; Accessible.name: caption.text }
-    }
-    property alias endpoint: urlSetting.field
-    property alias modelName: modelSetting.field
-    property alias temperature: tempSetting.field
-    property alias tokens: limitSetting.field
-    property alias capacity: capacitySetting.field
-    property alias warnings: warningSetting.field
-
     contentItem: ColumnLayout {
         spacing: win.t.padding
         RowLayout {
@@ -263,31 +234,12 @@ Sheet {
                         visible: panel.page===1
                         Layout.fillWidth: true
                         spacing: win.t.padding
-                        LabelText { text: "Current model" }
-                        Caption { Layout.fillWidth: true; text: win.s.cfg.name; wrapMode: Text.Wrap; font.pixelSize: win.t.size+4*win.zoom }
-                        LabelText { text: win.runtimeState.status }
-                        Rectangle { Layout.fillWidth: true; height: win.t.line; color: win.t.border }
-                        LabelText { text: "Add a local model, adjust its launch settings or connect to a running server." }
-                        Btn {
-                            objectName: "localModels"
-                            text: "Manage local models"
-                            Layout.maximumWidth: form.width
-                            primary: true
-                            enabled: !panel.dirty
-                            onClicked: { panel.close(); win.modelsPage.open() }
-                        }
-                        LabelText { visible: panel.dirty; text: "Save or cancel your changes before managing models." }
-                    }
-                    ColumnLayout {
-                        visible: panel.page===2
-                        Layout.fillWidth: true
-                        spacing: win.t.padding
                         Caption { text: win.s.cfg.memory==="on" ? "Automatic memory is on" : "Automatic memory is off"; Layout.fillWidth: true; wrapMode: Text.Wrap }
                         LabelText { text: "Read your memory summary or ask Qwen to make a correction. Open Advanced for individual records and history." }
                         Btn { objectName: "memory"; text: "View memory summary"; primary: true; onClicked: win.memories.open() }
                     }
                     ColumnLayout {
-                        visible: panel.page===3
+                        visible: panel.page===2
                         Layout.fillWidth: true
                         spacing: win.t.padding
                         LabelText { text: "Default instructions apply only to chats outside projects." }
@@ -299,58 +251,36 @@ Sheet {
                             placeholder: "How should the assistant respond?"
                         }
                     }
-                    ColumnLayout {
-                        visible: panel.page===4
+                    Advanced {
+                        id: advanced
+                        visible: panel.page===3
                         Layout.fillWidth: true
-                        spacing: panel.compact ? win.t.gap : win.t.padding
-                        Btn { objectName: "workspace"; text: "Filesystem and web"; selected: true; onClicked: win.workspacePage.open() }
-                        GridLayout {
-                            Layout.fillWidth: true
-                            columns: form.width>490*win.zoom ? 2 : 1
-                            uniformCellWidths: true
-                            columnSpacing: win.t.padding
-                            rowSpacing: win.t.padding
-                            Setting {
-                                id: urlSetting; label: "API endpoint"
-                                field.objectName: "endpoint"
-                                field.placeholderText: "http://127.0.0.1:8080/v1"
-                                field.onTextChanged: panel.choices=[]
-                            }
-                            Setting { id: modelSetting; label: "Backend model ID"; field.objectName: "modelId" }
-                        }
-                        Btn { text: "Discover models"; ink: win.t.accent; onClicked: api.act("discover",{value:endpoint.text}) }
-                        Repeater {
-                            model: panel.choices
-                            Btn {
-                                required property string modelData
-                                text: modelData; Layout.fillWidth: true; alignLeft: true
-                                onClicked: {modelName.text=text; panel.choices=[]}
-                            }
-                        }
-                        LabelText { text: "Generation · Leave blank for server defaults" }
-                        GridLayout {
-                            Layout.fillWidth: true
-                            columns: form.width>490*win.zoom ? 2 : 1
-                            uniformCellWidths: true
-                            columnSpacing: win.t.padding
-                            rowSpacing: win.t.padding
-                            Setting { id: tempSetting; label: "Temperature (0–2)"; field.objectName: "temperature" }
-                            Setting { id: limitSetting; label: "Max output tokens"; field.objectName: "tokens" }
-                            Setting { id: capacitySetting; label: "Fallback context capacity"; field.placeholderText: "Auto-detect"; field.objectName: "capacity" }
-                            Setting { id: warningSetting; label: "Context warnings (%)"; field.placeholderText: "75,90,95"; field.objectName: "warnings" }
-                        }
+                        Layout.minimumWidth: 0
                     }
                 }
             }
         }
         RowLayout {
-            visible: panel.dirty || panel.page>=3
-            Item { Layout.fillWidth: true }
-            Btn { text: "Cancel"; onClicked: panel.close() }
+            visible: panel.dirty || panel.page>=2
+            Caption {
+                Layout.fillWidth: true
+                color: win.t.muted
+                text: advanced.message
+                wrapMode: Text.Wrap
+                maximumLineCount: 2
+            }
+            Btn {
+                visible: advanced.launchDirty
+                text: "Save profile"
+                selected: true
+                onClicked: advanced.preset("save","")
+            }
+            Btn { visible: !advanced.launchDirty || !panel.compact; text: "Cancel"; onClicked: panel.close() }
             Btn {
                 objectName: "saveSettings"; text: "Save"; primary: true
-                onClicked: if (api.act("settings",{endpoint:endpoint.text.trim(),model:modelName.text.trim(),
-                    capacity:capacity.text.trim(),warnings:warnings.text.trim(),temperature:temperature.text.trim(),max_tokens:tokens.text.trim(),prompt:instructions.text})) panel.close()
+                enabled: !advanced.launchDirty
+                hint: enabled ? "Save application settings and request overrides" : "Save the profile first or close to discard changes"
+                onClicked: if (api.act("settings",advanced.settings(instructions.text))) panel.close()
             }
         }
     }

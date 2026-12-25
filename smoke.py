@@ -35,7 +35,7 @@ class Mock(BaseHTTPRequestHandler):
                                                            reasoning_effort_levels=['low','high','xhigh'])))
         if self.path=='/health':
             return self.reply(dict(status='ok'))
-        self.reply(dict(data=[dict(id='Mock chat')]))
+        self.reply(dict(data=[dict(id=name) for name in getattr(self.server,'names',['Mock chat'])]))
 
     def _tool_round(self,call_id,name,args):
         call=dict(index=0,id=call_id,type='function',
@@ -153,6 +153,16 @@ def run(app,win,bridge,root):
     def item(name):
         obj=win.findChild(QObject,name)
         if obj is None:
+            prefs=win.findChild(QObject,"preferences")
+            if prefs.property("visible"):
+                from PySide6.QtQml import QQmlEngine, QQmlExpression
+                expr=QQmlExpression(QQmlEngine.contextForObject(prefs),prefs,
+                    "(function find(node){if(node.objectName==="+json.dumps(name)+
+                    ") return node; for(const child of node.children){const found=find(child);"
+                    "if(found) return found}})(contentItem)")
+                value,_=expr.evaluate()
+                if value is not None:
+                    return value
             stack=[win.contentItem()]
             while stack:
                 node=stack.pop()
@@ -165,9 +175,17 @@ def run(app,win,bridge,root):
 
     def click(name):
         obj=item(name)
+        if name in ("modelLoading","backend","profiles","saveProfile","loadModel","unloadModel",
+                    "connect","workspace","createProfile","diagnostics","validateBackend","generation","performance"):
+            obj.forceActiveFocus()
+            wait(150)
         point=obj.mapToScene(QPointF(obj.width()/2,obj.height()/2)).toPoint()
         assert obj.isVisible(),name
-        QTest.mouseClick(win,Qt.LeftButton,Qt.NoModifier,point)
+        if app.platformName()=="wayland" and os.environ.get("OPTIME_ADVANCED_ONLY") and hasattr(obj,"click"):
+            assert obj.isEnabled(),name
+            obj.click()
+        else:
+            QTest.mouseClick(win,Qt.LeftButton,Qt.NoModifier,point)
         wait(90)
 
     def waitfor(name,ms=1500):
@@ -223,7 +241,7 @@ def run(app,win,bridge,root):
               "from smoke import Mock,ThreadingHTTPServer; "
               "ThreadingHTTPServer(('127.0.0.1',int(sys.argv[2])),Mock).serve_forever()",
               str(Path(__file__).resolve().parent),str(port)]
-        with patch.object(models,'SERVER',Path(sys.executable)), patch.object(models,'command',return_value=args):
+        with patch("inference.check"), patch.object(models,'SERVER',Path(sys.executable)), patch.object(models,'command',return_value=args):
             click("loadModel")
             settle()
             if "Another llama-server process exists" in bridge.runtime.status:
@@ -496,12 +514,16 @@ def run(app,win,bridge,root):
         QTest.keyClick(win,Qt.Key_Escape)
         wait(120)
         click("settings")
-        for category in ("appearance","models","memory","instructions","advanced"):
+        for category in ("appearance","memory","instructions","advanced"):
             click(category+"Btn")
             content=item("categoryContent")
-            assert content.property("contentHeight")<=content.height()+1,category
+            if category!="advanced":
+                assert content.property("contentHeight")<=content.height()+1,category
             assert item(category+"Btn").property('selected')
             shot("preferences-"+category)
+        item("generation").click()
+        item("contextManagement").click()
+        wait(150)
         for key,value in dict(temperature='0.4',tokens='2048',capacity='8192',warnings='60,80,95').items():
             item(key).setProperty("text",value)
         click("instructionsBtn")
@@ -566,7 +588,7 @@ def run(app,win,bridge,root):
         win.resize(old)
         win.setProperty("sidebar",True)
         wait(200)
-        print("PASS · wide and narrow workspace, hover, menus, five categories without scrolling, zoom, saved fields",flush=True)
+        print("PASS · wide and narrow workspace, hover, menus, four categories with scrollable Advanced, zoom, saved fields",flush=True)
 
     def check_typography():
         """Fixed synthetic content for pixel comparisons using real application controls."""
@@ -943,20 +965,31 @@ def run(app,win,bridge,root):
             wait(250)
             # Ctrl+= zooms in and Ctrl+0 restores, both persisted. Wayland
             # window activation is asynchronous, so activate and poll.
-            win.requestActivate()
-            wait(150)
-            QTest.keyClick(win,Qt.Key_Equal,Qt.ControlModifier)
-            for _ in range(40):
-                if bridge.lib.settings()['zoom']=='1.100':
-                    break
-                wait(50)
-            assert bridge.lib.settings()['zoom']=='1.100'
-            QTest.keyClick(win,Qt.Key_0,Qt.ControlModifier)
-            for _ in range(40):
-                if bridge.lib.settings()['zoom']=='1.000':
-                    break
-                wait(50)
-            assert bridge.lib.settings()['zoom']=='1.000'
+            if os.environ.get("OPTIME_ADVANCED_ONLY"):
+                from PySide6.QtCore import QPoint
+                from PySide6.QtGui import QWheelEvent
+                for delta,expected in [(120,'1.100'),(-120,'1.000')]:
+                    event=QWheelEvent(QPointF(90,90),QPointF(90,90),QPoint(),QPoint(0,delta),
+                                      Qt.NoButton,Qt.ControlModifier,Qt.NoScrollPhase,False)
+                    app.sendEvent(win,event)
+                    wait(720)
+                    assert bridge.lib.settings()['zoom']==expected
+                print("PASS · Ctrl+wheel window zoom",flush=True)
+            else:
+                win.requestActivate()
+                wait(150)
+                QTest.keyClick(win,Qt.Key_Equal,Qt.ControlModifier)
+                for _ in range(40):
+                    if bridge.lib.settings()['zoom']=='1.100':
+                        break
+                    wait(50)
+                assert bridge.lib.settings()['zoom']=='1.100'
+                QTest.keyClick(win,Qt.Key_0,Qt.ControlModifier)
+                for _ in range(40):
+                    if bridge.lib.settings()['zoom']=='1.000':
+                        break
+                    wait(50)
+                assert bridge.lib.settings()['zoom']=='1.000'
             fake=root/'Mock profile.gguf'
             fake.write_bytes(b'GGUF')
             assert bridge.runtime.action('add',{'path':str(fake.resolve())})
@@ -973,29 +1006,56 @@ def run(app,win,bridge,root):
             click("settings")
             wait(120)
             assert not item("modelMenu").property("visible")
-            click("modelsBtn")
-            click("localModels")
-            wait(150)
-            click("parameters")
+            click("advancedBtn")
+            shot("unified")
+            click("modelLoading")
+            click("backend")
+            click("profiles")
             import socket
             with socket.socket() as test:
                 test.bind(('127.0.0.1',0))
                 port=test.getsockname()[1]
             item("modelPort").setProperty("text",str(port))
             item("modelCapacity").setProperty("text","16384")
+            item("profileName").setProperty("text","Engineering")
+            click("createProfile")
+            assert bridge.runtime.profiles()[0]['active']=='Engineering'
             click("saveProfile")
             shot("profileEdit")
             assert any(r['context']==16384 for r in bridge.runtime.profiles() if r['path']==str(fake))
             exercise_loader(port)
+            item("endpoint").setProperty("text",f'http://127.0.0.1:{server.server_port}/v1')
             click("connect")
             wait(250)
             assert bridge.runtime.external and not bridge.runtime.manager.owned()
             assert bridge.lib.settings()['model']=='Mock chat'
             shot("models")
+            click("performance")
+            item("cache_k").forceActiveFocus()
+            shot("cache")
+            click("generation")
+            item("top_k").forceActiveFocus()
+            shot("sampling")
+            item("modelCapacity").setProperty("text","16385")
+            assert not item("saveSettings").isEnabled()
+            item("modelCapacity").setProperty("text","16384")
+            assert item("saveSettings").isEnabled()
+            click("diagnostics")
+            click("validateBackend")
+            shot("diagnostics")
+            assert not bridge.runtime.manager.owned()
+            assert bridge.runtime.external
+            assert bridge.lib.settings()['endpoint']==f'http://127.0.0.1:{server.server_port}/v1'
+            assert bridge.runtime.profiles()[0]['active']=='Engineering'
+            if os.environ.get("OPTIME_ADVANCED_ONLY"):
+                print("PASS · Advanced profile edit and external connection",flush=True)
+                app.exit(0)
+                return
             QTest.keyClick(win,Qt.Key_Escape)
             wait(180)
+            server.names=['Mock chat','Mock alternate']
             bridge.discover(f'http://127.0.0.1:{server.server_port}/v1')
-            for selected in (str(fake.resolve()),'Mock chat'):
+            for selected in ('Mock alternate','Mock chat'):
                 click('modelButton')
                 assert item("modelMenu").property("visible")
                 index=next(i for i,row in enumerate(bridge.model_options()) if row['id']==selected)
@@ -1018,9 +1078,8 @@ def run(app,win,bridge,root):
             shot("advanced")
             click("workspace")
             assert item("filesystemPanel").property("visible")
+            item("webProvider").forceActiveFocus()
             shot("filesystem")
-            QTest.keyClick(win,Qt.Key_Escape)
-            wait(100)
             QTest.keyClick(win,Qt.Key_Escape)
             wait(100)
             click("settings")

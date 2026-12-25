@@ -51,7 +51,19 @@ class WorkspacePanelTests(unittest.TestCase):
                 property Item view: panel.contentItem
                 property Item bar: view.ScrollBar.vertical
                 property Item flick: view.contentItem
-                WorkspacePanel { id: panel }
+                Sheet {
+                    id: panel
+                    objectName: "testSheet"
+                    panelWidth: 1160
+                    property alias rootPath: access.rootPath
+                    onOpened: access.reset()
+                    contentItem: ScrollView {
+                        clip: true
+                        contentWidth: availableWidth
+                        ScrollBar.vertical.opacity: 0
+                        WorkspacePanel { id: access; width: parent.width }
+                    }
+                }
             }
         ''', QUrl.fromLocalFile(str(ROOT/'qml/Fixture.qml')))
         self.assertTrue(component.isReady(), component.errorString())
@@ -59,7 +71,7 @@ class WorkspacePanelTests(unittest.TestCase):
         self.assertIsInstance(win, QQuickWindow)
         try:
             win.show()
-            panel = win.findChild(QObject, 'filesystemPanel')
+            panel = win.findChild(QObject, 'testSheet')
             panel.open()
             QTest.qWait(80)
             view, bar, flick = (win.property(name) for name in ('view','bar','flick'))
@@ -125,12 +137,12 @@ class WorkspacePanelTests(unittest.TestCase):
             click(find(profile).parentItem(), 'Personal profile')
             click(folder_row, 'Add')
             click(find(added).parentItem(), 'Can view')
-            click(form, 'Save')
+            click(form, 'Save access')
             self.assertEqual(api.workspace_state()['roots'], roots+[dict(path=added, write=True)])
             self.assertEqual(api.workspace_state()['instructions'], [dict(path=profile, identity=False)])
             click(find(profile).parentItem(), 'Whole file')
             click(find(added).parentItem(), '×')
-            click(form, 'Save')
+            click(form, 'Save access')
             self.assertEqual(api.workspace_state()['roots'], roots)
             self.assertEqual(api.workspace_state()['instructions'], [dict(path=profile, identity=True)])
             check_layout(780, 560, 1)

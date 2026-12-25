@@ -209,7 +209,7 @@ class Features(unittest.TestCase):
         cfg=models.discover(self.root)[0]
         self.assertEqual(cfg['path'],str(path))
         manager=models.Manager(self.root)
-        with (patch('models.SERVER',path),patch('models.os.access',return_value=True),
+        with (patch('inference.check'),patch('models.SERVER',path),patch('models.os.access',return_value=True),
               patch('models.other_server',return_value=True) as other,
               patch('models.subprocess.Popen') as popen,patch('models.socket.socket')):
             with self.assertRaisesRegex(ValueError,'Another'):
@@ -241,7 +241,7 @@ class Features(unittest.TestCase):
         cfg=dict(port=port)
         args=[sys.executable,'-B','-c',
               f"from smoke import Mock,ThreadingHTTPServer; ThreadingHTTPServer(('127.0.0.1',{port}),Mock).serve_forever()"]
-        with (patch('models.SERVER',Path(sys.executable)),patch('models.command',return_value=args),
+        with (patch('inference.check'),patch('models.SERVER',Path(sys.executable)),patch('models.command',return_value=args),
               patch('models.other_server',return_value=False),patch('models.available')):
             manager.start(cfg)
             child=manager.child
@@ -274,7 +274,7 @@ class Features(unittest.TestCase):
     def test_profile_defaults(self):
         for file,port,capacity,moe in [(models.SWIFT,8082,393216,23),(models.ORIGINAL,8081,225280,25)]:
             cfg=models.profile(file)
-            with patch('models.validate'):
+            with patch('models.Path.is_file',return_value=True):
                 cmd=models.command(cfg)
             for key,expected in [('--port',port),('-c',capacity),('--n-cpu-moe',moe),('-np',1),('-t',6)]:
                 self.assertEqual(cmd[cmd.index(key)+1],str(expected))

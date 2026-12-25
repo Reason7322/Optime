@@ -40,8 +40,6 @@ ApplicationWindow {
     property bool webAllowedNow: false
     function refreshWebPerm() { win.webAllowedNow=api.webAllowed() }
     property alias memories: memoryPanel
-    property alias modelsPage: modelsPanel
-    property alias workspacePage: workspaceSheet
     Connections {
         target: control
         function onChanged() { win.runtimeState=control.info() }
@@ -209,7 +207,6 @@ ApplicationWindow {
         }
         function onReviewEnded(token) { if (review.token===token) review.close() }
         function onWebPermissionChanged() { win.refreshWebPerm() }
-        function onToolActivity(activity) { if (workspaceSheet.opened) workspaceSheet.refresh() }
     }
     Shortcut { sequence: "Ctrl+N"; onActivated: win.openChat(0,0) }
     Shortcut { sequence: "Ctrl+K"; onActivated: {win.sidebar=true; rail.find()} }
@@ -400,9 +397,7 @@ ApplicationWindow {
     Preferences { id: prefs }
     ModelMenu { id: modelMenu }
     MemoryPanel { id: memoryPanel }
-    ModelsPanel { id: modelsPanel }
     ContextPanel { id: contextPanel; objectName: "contextPanel" }
-    WorkspacePanel { id: workspaceSheet }
     ReviewSheet { id: review }
     property alias modelMenu: modelMenu
     FileDialog {

@@ -62,9 +62,11 @@ def probe(root):
                 def schemas():
                     return {t['function']['name'] for t in self.workspace_request(0,'Test')[0]['tools']}
                 assert not set(webtools.NAMES)&schemas()
-                panel=item('filesystemPanel')
+                panel=item('preferences')
                 panel.open()
                 QTest.qWait(80)
+                panel.setProperty('page',3)
+                item('workspace').click()
                 item('enableWeb').click()
                 item('webProvider').setProperty('text',provider)
                 item('saveWorkspace').click()
