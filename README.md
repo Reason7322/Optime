@@ -134,4 +134,10 @@ Visit the [Releases](https://github.com/Reason7322/Optime/releases) page for app
 
 ---
 
-**Optime — a personal AI assistant, running on your own terms.**
+## License
+
+Optime is licensed under the [MIT License](LICENSE).
+
+Copyright © 2026 Reason.
+
+You are free to use, modify, distribute, and build upon Optime, including for commercial purposes, subject to the terms of the MIT License.
