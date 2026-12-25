@@ -6,6 +6,61 @@ import QtQuick.Dialogs
 ColumnLayout {
     id: page
     spacing: win.t.gap
+    readonly property var tabs: [
+        ["localModels","Model"],["performance","Performance"],["generation","Generation"],["profiles","Profiles"],
+        ["backend","Connection"],["contextManagement","Context"],["workspace","Permissions"],["diagnostics","Diagnostics"]]
+    property string tab: "localModels"
+    property bool serverSampling: false
+    property bool ready: false
+    property string inspected: ""
+    property string backendError: ""
+    property var available: ({})
+    property bool probing: false
+    readonly property bool checked: inspected===executable.text && !!available.mapping
+    readonly property var errors: ready ? control.formErrors(config(),settings(""),checked) : ({})
+    readonly property bool appInvalid: !!(errors.endpoint || errors.model || errors.contextManagement ||
+        samples.concat([["max_tokens"]]).some(s=>errors[s[0]]))
+    readonly property bool valid: !!profile.path && checked && !problem
+    readonly property bool hasModel: !!profile.path
+    readonly property var groups: ({
+        localModels: ["localModels","context","gpu","moe","threads"],
+        performance: ["mapping","lazy","flash","thinking","cache_k","cache_v","batch","micro","batch_threads"],
+        generation: samples.map(s=>s[0]).concat(samples.map(s=>"server_"+s[0])).concat(["max_tokens"]),
+        backend: ["backend","endpoint","model","extra","port"],
+        contextManagement: ["contextManagement"]
+    })
+    function issue(key) {
+        if (errors[key]) return errors[key]
+        if (key==="backend" && profile.path && !checked)
+            return backendError || (probing ? "Checking executable…" : "Check the selected executable")
+        if (checked && available[key] && !available[key].includes(config()[key]))
+            return "Unsupported "+key.replace("_"," ")+" · "+config()[key]
+        return ""
+    }
+    function badTab(key) { return (groups[key] || []).some(k=>issue(k)) }
+    readonly property string problem: {
+        if (!ready) return ""
+        for (const t of tabs) {
+            for (const k of groups[t[0]] || []) {
+                const why=issue(k)
+                if (why) return t[1]+" · "+why
+            }
+        }
+        return ""
+    }
+    function inspect() {
+        if (probing) return
+        available={}
+        backendError=""
+        probing=true
+        control.inspectBackend(executable.text)
+    }
+    function updateBackend() {
+        if (!ready || !visible || !profile.path || checked || probing) return
+        if (!executable.text) inspect()
+    }
+    onVisibleChanged: updateBackend()
+    onTabChanged: message=""
     property var profile: ({})
     property string launchBaseline: ""
     property bool recalled: false
@@ -29,6 +84,9 @@ ColumnLayout {
             capacity:capacity.text.trim(), warnings:warnings.text.trim()},requests.values())
     }
     function reset() {
+        ready=false
+        tab="localModels"
+        serverSampling=false
         const cfg=win.s.cfg
         endpoint.text=cfg.endpoint
         modelId.text=cfg.model
@@ -40,6 +98,8 @@ ColumnLayout {
         access.reset()
         choices=[]
         message=""
+        ready=true
+        updateBackend()
     }
     function select(p) {
         profile=p
@@ -47,6 +107,7 @@ ColumnLayout {
         launchBaseline=launchSnapshot()
         presetName.text=""
         remove.confirming=false
+        updateBackend()
     }
     function edit(p) {
         loading.fill(p)
@@ -60,7 +121,7 @@ ColumnLayout {
     }
     function config() {
         return Object.assign({path:profile.path, reasoning:embedding.checked, embedding:embedding.checked,
-            sampling:sampling.values(), generation:requests.values(), port:Number(port.text),
+            sampling:sampling.values(), generation:requests.values(), port:/^[0-9]+$/.test(port.text) ? Number(port.text) : port.text,
             executable:executable.text.trim(), extra:extra.text.trim()},loading.values(),performance.values())
     }
     function launchSnapshot() {
@@ -69,6 +130,7 @@ ColumnLayout {
         return JSON.stringify(c)
     }
     function loadSelected() {
+        if (!valid) return
         const c=config()
         // Opening Settings shows live overrides. Keep the saved snapshot for a
         // new load unless the user recalled a preset or edited the overrides.
@@ -78,6 +140,7 @@ ColumnLayout {
         if (control.action("load",c)) select(rt.profiles.find(p=>p.path===profile.path))
     }
     function preset(op,name) {
+        if (["save","create","duplicate"].includes(op) && !valid) return
         if (control.action("preset",{operation:op,config:config(),name:name || presetName.text})) {
             select(rt.profiles.find(p=>p.path===profile.path))
             recalled=true
@@ -92,6 +155,13 @@ ColumnLayout {
     }
     Connections {
         target: control
+        function onBackendReady(path,options,error) {
+            page.probing=false
+            if (path!==executable.text) { page.updateBackend(); return }
+            page.inspected=path
+            page.available=options
+            page.backendError=error
+        }
         function onModelResult(url,name,error) {
             if (!error) Qt.callLater(function() {
                 recalled=false
@@ -112,13 +182,21 @@ ColumnLayout {
     }
     FolderDialog {
         id: folder
-        onAccepted: if (control.action("add",{path:api.localPath(selectedFolder)}) && !page.profile.path)
-                        page.select(page.rt.profiles[0])
+        onAccepted: {
+            const path=api.localPath(selectedFolder)
+            if (control.action("add",{path:path}) && !page.profile.path)
+                page.select(page.rt.profiles[0])
+        }
     }
     FileDialog {
         id: binary
         title: "Choose a trusted llama-server executable"
-        onAccepted: executable.text=api.localPath(selectedFile)
+        onAccepted: {
+            const path=api.localPath(selectedFile)
+            if (!path) { page.message="Choose a local executable"; return }
+            executable.text=path
+            page.inspect()
+        }
     }
     component Note: Caption {
         Layout.fillWidth: true
@@ -138,26 +216,45 @@ ColumnLayout {
         Layout.minimumWidth: 0
         selected: true
     }
+    component Input: Field {
+        property string error: ""
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        padding: 7*win.zoom
+        implicitHeight: 34*win.zoom
+        onTextChanged: page.report=""
+        background: Rectangle {
+            radius: win.t.radius
+            color: win.t.surface
+            border.width: parent.activeFocus ? 2 : win.t.line
+            border.color: parent.error ? win.t.danger : parent.activeFocus ? win.t.accent : win.t.border
+        }
+    }
+    component ErrorNote: Note {
+        visible: !!text
+        color: win.t.danger
+        font.pixelSize: win.t.size-win.zoom
+    }
     component Fields: GridLayout {
         id: group
         required property var specs
         property string prefix: ""
         Layout.fillWidth: true
-        columns: page.narrow ? 1 : 2
+        columns: page.narrow ? 1 : page.width>610*win.zoom && specs.length>=6 ? 3 : 2
         uniformCellWidths: true
         columnSpacing: win.t.padding
         rowSpacing: win.t.gap
         function fill(data) {
             for (let i=0;i<entries.count;i++) {
-                const key=specs[i][0]
-                entries.itemAt(i).field.text=String(data[key] ?? "")
+                const row=entries.itemAt(i)
+                row.setValue(String(data[row.key] ?? ""))
             }
         }
         function values() {
             let result={}
             for (let i=0;i<entries.count;i++) {
-                const text=entries.itemAt(i).field.text.trim()
-                result[specs[i][0]]=specs[i][2]==="number" && text!=="" ? Number(text) : text
+                const row=entries.itemAt(i)
+                result[row.key]=row.value
             }
             return result
         }
@@ -165,26 +262,55 @@ ColumnLayout {
             id: entries
             model: group.specs
             ColumnLayout {
+                id: row
                 required property var modelData
-                property alias field: edit
+                readonly property string key: modelData[0]
+                readonly property string name: group.prefix+(modelData[3] || key)
+                readonly property bool finite: modelData[2]==="choice"
+                readonly property bool integer: modelData[2]==="number" || ["batch_threads","max_tokens","top_k"].includes(key)
+                readonly property var value: finite ? selectBox.value :
+                    modelData[2]==="number" && /^[0-9]+$/.test(edit.text) ? Number(edit.text) : edit.text
+                readonly property string error: page.issue(group.prefix+key)
+                function setValue(value) {
+                    if (finite) selectBox.value=value
+                    else edit.text=value
+                }
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
+                Layout.alignment: Qt.AlignTop
                 spacing: 2
-                Note { id: label; text: modelData[1] }
-                Field {
-                    id: edit
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    objectName: group.prefix+(modelData[3] || modelData[0])
+                Note { id: label; text: row.modelData[1] }
+                OptionPicker {
+                    id: selectBox
+                    visible: row.finite
+                    objectName: row.finite ? row.name : ""
+                    model: page.checked ? page.available[row.key] || [""] : []
+                    enabled: page.checked && (count>1 || !!value)
+                    invalid: !!row.error
                     Accessible.name: label.text
-                    placeholderText: modelData[4] || ""
-                    onTextEdited: page.report=""
+                    onChosen: choice=>{ selectBox.value=choice; page.report="" }
                 }
+                Input {
+                    id: edit
+                    visible: !row.finite
+                    objectName: row.finite ? "" : row.name
+                    error: row.error
+                    Accessible.name: label.text
+                    placeholderText: row.modelData[4] || (row.modelData[2]==="number" ? "Required" : "Inherit")
+                    validator: RegularExpressionValidator {
+                        regularExpression: row.integer ? /[0-9]*/ :
+                            row.key==="presence_penalty" ? /(-?([0-9]+(\.[0-9]*)?|\.[0-9]+))?/ : /([0-9]+(\.[0-9]*)?|\.[0-9]+)?/
+                    }
+                }
+                ErrorNote { text: row.error }
             }
         }
     }
-    Section {
-        key: "localModels"; title: "Local models"; expanded: true
+    ColumnLayout {
+        visible: page.tab==="localModels"
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        spacing: win.t.gap
         Note { text: win.s.cfg.name+"  ·  "+page.rt.status; color: win.t.accent }
         Repeater {
             model: page.rt.profiles
@@ -204,13 +330,12 @@ ColumnLayout {
             }
         }
         Buttons {
+            columns: page.width>=530*win.zoom ? 4 : 2
             Action { text: "Add GGUF…"; onClicked: file.open() }
             Action { text: "Add folder…"; onClicked: folder.open() }
-        }
-        Buttons {
             Action {
                 objectName: "loadModel"; text: "Load"; primary: true
-                enabled: !!page.profile.path && !page.rt.owned && !page.rt.working
+                enabled: page.valid && !page.rt.owned && !page.rt.working
                 onClicked: page.loadSelected()
             }
             Action {
@@ -220,56 +345,72 @@ ColumnLayout {
                 onClicked: control.action(page.rt.working ? "cancel":"unload",{})
             }
         }
-        Note { text: "Load uses the profile’s request overrides unless edited, saves the profile and starts a local server. Unload only stops a server started by Optime." }
-    }
-    Section {
-        key: "modelLoading"; title: "Model loading"
-        Note { text: "Launch settings take effect on the next load. Use Save profile to keep changes." }
+        Note { text: page.hasModel ? "Next load" : "Choose a GGUF to edit local settings." }
         Fields {
             id: loading
+            enabled: page.hasModel
+            columns: page.width>=620*win.zoom ? 4 : page.narrow ? 1 : 2
             specs: [["context","Context tokens","number","modelCapacity"],["gpu","GPU layers","number"],
                     ["moe","CPU MoE layers","number"],["threads","CPU threads","number"]]
         }
-        Action {
-            id: embedding
-            Layout.fillWidth: true
-            checkable: true
-            text: "CPU token embeddings · "+(checked ? "On" : "Off")
-            onToggled: page.report=""
-        }
-        Action {
-            text: "Apply Qwen launch defaults"
-            onClicked: {
-                const defaults=control.tuning(true)
-                performance.fill(defaults)
-                sampling.fill(defaults.sampling)
-                embedding.checked=true
+        Buttons {
+            enabled: page.hasModel
+            columns: page.narrow ? 1 : 2
+            Action {
+                id: embedding
+                Layout.fillWidth: true
+                checkable: true
+                text: "CPU token embeddings · "+(checked ? "On" : "Off")
+                onToggled: page.report=""
+            }
+            Action {
+                text: "Qwen defaults"
+                hint: "Apply Qwen cache, CPU embeddings, performance, reasoning and server sampling"
+                onClicked: {
+                    const defaults=control.tuning(true)
+                    performance.fill(defaults)
+                    sampling.fill(defaults.sampling)
+                    embedding.checked=true
+                }
             }
         }
-        Note { text: "Qwen sets CPU embeddings, cache types, performance, reasoning and server sampling below." }
     }
-    Section {
-        key: "performance"; title: "Memory and performance"
-        Note { text: "Next load · Blank options use backend defaults. Cache types include f16, q8_0 and q4_0. Validate support in Diagnostics." }
+    ColumnLayout {
+        visible: page.tab==="performance"
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        spacing: win.t.gap
+        Note { text: page.hasModel ? "Local server · next load" : "Choose a GGUF on the Model page." }
         Fields {
             id: performance
-            specs: [["cache_k","K cache"],["cache_v","V cache"],["mapping","Memory mapping · mmap / none / auto"],
-                ["lazy","Lazy loading · on / off / auto"],["flash","Flash Attention · on / off / auto"],
-                ["thinking","Reasoning · on / off / auto"],["batch","Batch size","number"],
+            enabled: page.hasModel
+            specs: [["cache_k","K cache","choice"],["cache_v","V cache","choice"],["mapping","Memory mapping","choice"],
+                ["lazy","Lazy loading","choice"],["flash","Flash Attention","choice"],
+                ["thinking","Reasoning","choice"],["batch","Batch size","number"],
                 ["micro","Micro-batch size","number"],["batch_threads","Batch threads","","","Use CPU threads"]]
         }
     }
-    Section {
-        key: "generation"; title: "Generation"
-        Note { text: "Next request · Save applies overrides to the current connection. Blank fields inherit the server defaults. External servers may support fewer parameters." }
-        Fields { id: requests; specs: page.samples.concat([["max_tokens","Maximum output tokens","","tokens"]]) }
-        Action { text: "Inherit all server defaults"; onClicked: requests.fill({}) }
-        Note { text: "Local server defaults · Next load only. Blank fields use llama-server defaults." }
-        Fields { id: sampling; prefix: "server_"; specs: page.samples }
+    ColumnLayout {
+        visible: page.tab==="generation"
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        spacing: win.t.gap
+        Buttons {
+            columns: page.narrow ? 1 : 2
+            Action { text: "Request overrides"; selected: !page.serverSampling; onClicked: page.serverSampling=false }
+            Action { enabled: page.hasModel; text: "Server defaults"; selected: page.serverSampling; onClicked: page.serverSampling=true }
+        }
+        Note { text: page.serverSampling ? "Next local load · blank uses backend defaults" : "Next request · blank inherits the running server’s defaults" }
+        Fields { id: requests; visible: !page.serverSampling; specs: page.samples.concat([["max_tokens","Max output tokens","","tokens"]]) }
+        Btn { visible: !page.serverSampling; text: "Clear overrides"; ink: win.t.accent; onClicked: requests.fill({}) }
+        Fields { id: sampling; enabled: page.hasModel; visible: page.serverSampling; prefix: "server_"; specs: page.samples }
     }
-    Section {
-        key: "profiles"; title: "Profiles"
-        Note { text: "Per GGUF · Select to recall settings for the next load. Save profile stores launch settings and request overrides. Save below applies request overrides independently." }
+    ColumnLayout {
+        visible: page.tab==="profiles"
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        spacing: win.t.gap
+        Note { text: page.profile.path ? page.profile.path.split("/").pop() : "Select a model first" }
         Repeater {
             model: page.profile.path ? Object.keys(page.profile.presets || {"Default":{}}) : []
             Btn {
@@ -282,13 +423,13 @@ ColumnLayout {
                 onClicked: page.preset("select",modelData)
             }
         }
-        Field { id: presetName; objectName: "profileName"; Layout.fillWidth: true; placeholderText: "New profile name" }
+        Input { id: presetName; maximumLength: 64; objectName: "profileName"; Layout.fillWidth: true; placeholderText: "New profile name" }
         Buttons {
             enabled: !!page.profile.path
-            Action { text: "Create"; objectName: "createProfile"; onClicked: page.preset("create") }
-            Action { text: "Rename"; onClicked: page.preset("rename") }
-            Action { text: "Duplicate"; onClicked: page.preset("duplicate") }
-            Action { objectName: "saveProfile"; text: "Save profile"; primary: true; onClicked: page.preset("save") }
+            Action { enabled: page.valid && !!presetName.text.trim(); text: "Create"; objectName: "createProfile"; onClicked: page.preset("create") }
+            Action { enabled: !!presetName.text.trim(); text: "Rename"; onClicked: page.preset("rename") }
+            Action { enabled: page.valid && !!presetName.text.trim(); text: "Duplicate"; onClicked: page.preset("duplicate") }
+            Action { enabled: page.valid; objectName: "saveProfile"; text: "Save profile"; primary: true; onClicked: page.preset("save") }
             Action { text: "Defaults"; onClicked: { page.recalled=true; page.edit(control.defaults(page.profile.path)); requests.fill({}) } }
             Action {
                 id: remove
@@ -299,23 +440,57 @@ ColumnLayout {
             }
         }
     }
-    Section {
-        key: "backend"; title: "Backend and connection"
-        Note { text: "Local launch · Choose a trusted llama-server. Blank uses "+(page.rt.server || "") }
-        Field { id: executable; objectName: "executable"; Layout.fillWidth: true; placeholderText: "Default llama-server"; onTextChanged: page.report="" }
-        Action { text: "Choose executable…"; onClicked: binary.open() }
-        Note { text: "Local server port" }
-        Field { id: port; objectName: "modelPort"; Layout.fillWidth: true; onTextChanged: page.report="" }
-        Note { text: "Additional arguments · --poll N, --threads-http N, --metrics, --offline, --verbose, --no-cache-prompt" }
-        Field { id: extra; Layout.fillWidth: true; placeholderText: "Optional launch arguments"; onTextChanged: page.report="" }
-        Note { text: "API endpoint · External servers stay running when Optime closes." }
-        Field { id: endpoint; objectName: "endpoint"; Layout.fillWidth: true; onTextChanged: page.choices=[] }
-        Note { text: "Backend model ID" }
-        Field { id: modelId; objectName: "modelId"; Layout.fillWidth: true }
+    ColumnLayout {
+        visible: page.tab==="backend"
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        spacing: win.t.gap
+        Note { text: page.hasModel ? "Local llama-server" : "Select a GGUF to configure a local server." }
+        Input {
+            id: executable; objectName: "executable"; readOnly: true
+            placeholderText: page.rt.server || "Default llama-server"
+            onTextChanged: { page.backendError=""; page.report="" }
+        }
         Buttons {
-            Action { text: "Discover models"; onClicked: api.act("discover",{value:endpoint.text.trim()}) }
+            Action { text: "Choose executable…"; enabled: page.hasModel && !page.probing; onClicked: binary.open() }
+            Action { text: "Use default"; enabled: !!executable.text && !page.probing; onClicked: { executable.text=""; page.inspect() } }
+            Action { text: page.probing ? "Checking…" : "Check support"; enabled: !page.probing; onClicked: page.inspect() }
+        }
+        ErrorNote { text: page.issue("backend") }
+        GridLayout {
+            columns: page.narrow ? 1 : 2
+            Layout.fillWidth: true
+            ColumnLayout {
+                Layout.preferredWidth: 142*win.zoom
+                Layout.fillWidth: page.narrow
+                Note { text: "Port" }
+                Input { id: port; enabled: page.hasModel; objectName: "modelPort"; error: page.issue("port"); validator: RegularExpressionValidator { regularExpression: /[0-9]+/ } }
+                ErrorNote { text: port.error }
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                Note { text: "Additional launch arguments" }
+                Input {
+                    id: extra
+                    enabled: page.hasModel
+                    error: page.issue("extra")
+                    placeholderText: "Optional"
+                    ToolTip.visible: hovered || activeFocus
+                    ToolTip.text: "--poll N, --threads-http N, --metrics, --offline, --verbose, --no-cache-prompt"
+                }
+                ErrorNote { text: extra.error }
+            }
+        }
+        Note { text: "API endpoint" }
+        Input { id: endpoint; objectName: "endpoint"; error: page.issue("endpoint"); onTextChanged: page.choices=[] }
+        ErrorNote { text: endpoint.error }
+        Note { text: "Backend model ID" }
+        Input { id: modelId; objectName: "modelId"; error: page.issue("model") }
+        ErrorNote { text: modelId.error }
+        Buttons {
+            Action { text: "Discover models"; enabled: !endpoint.error; onClicked: api.act("discover",{value:endpoint.text.trim()}) }
             Action {
-                objectName: "connect"; text: "Connect"; enabled: !page.rt.working && !page.rt.owned
+                objectName: "connect"; text: "Connect"; enabled: !endpoint.error && !page.rt.working && !page.rt.owned
                 onClicked: control.action("connect",{endpoint:endpoint.text.trim()})
             }
         }
@@ -328,22 +503,32 @@ ColumnLayout {
             }
         }
     }
-    Section {
-        key: "contextManagement"; title: "Context management"
-        Note { text: "Optime detects context capacity automatically. Set a fallback for servers that do not report it." }
+    ColumnLayout {
+        visible: page.tab==="contextManagement"
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        spacing: win.t.gap
+
         Note { text: "Fallback context capacity" }
-        Field { id: capacity; objectName: "capacity"; Layout.fillWidth: true; placeholderText: "Auto-detect" }
+        Input { Layout.maximumWidth: 290*win.zoom; id: capacity; objectName: "capacity"; Layout.fillWidth: true; placeholderText: "Auto-detect"; validator: RegularExpressionValidator { regularExpression: /[0-9]+/ } }
         Note { text: "Context warnings (%)" }
-        Field { id: warnings; objectName: "warnings"; Layout.fillWidth: true; placeholderText: "75,90,95" }
+        Input { Layout.maximumWidth: 290*win.zoom; id: warnings; objectName: "warnings"; Layout.fillWidth: true; placeholderText: "75,90,95"; validator: RegularExpressionValidator { regularExpression: /[0-9]{1,3}( *, *[0-9]{1,3}){0,2}/ } }
+        ErrorNote { text: page.issue("contextManagement") }
     }
-    Section {
-        key: "workspace"; title: "Filesystem and web"
+    ColumnLayout {
+        visible: page.tab==="workspace"
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        spacing: win.t.gap
         Note { text: "Use Save access here to apply permission changes separately." }
         WorkspacePanel { id: access }
     }
-    Section {
-        key: "diagnostics"; title: "Diagnostics"
-        Note { text: "Next local launch · Validate runs the selected executable with --help. Logs can contain private text." }
+    ColumnLayout {
+        visible: page.tab==="diagnostics"
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        spacing: win.t.gap
+        Note { text: "Next launch" }
         TextEdit {
             Layout.fillWidth: true
             Layout.minimumWidth: 0

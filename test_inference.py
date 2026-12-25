@@ -30,7 +30,8 @@ class AdvancedTests(unittest.TestCase):
     def current(self):
         return next(p for p in self.runtime.profiles() if p['path']==str(self.file))
 
-    def test_lazy_migration_and_lifecycle(self):
+    @patch("inference.check")
+    def test_lazy_migration_and_lifecycle(self,check):
         old=json.dumps(self.cfg)
         with self.lib.db:
             self.lib.run('insert into profiles values(?,?)',(str(self.file),old))
@@ -121,3 +122,76 @@ class AdvancedTests(unittest.TestCase):
             self.runtime.shutdown()
             spawn.assert_not_called()
         self.assertIsNone(manager.child)
+
+    def test_selectable_backend_options_and_unavailable_values(self):
+        help_output="""-m, --model PATH
+--port N
+-ctk, --cache-type-k TYPE
+    allowed values: f16, q8_0
+-ctv, --cache-type-v TYPE
+    allowed values: f16
+-fa, --flash-attn [on|off]
+-lm, --load-mode MODE
+    - none: no mmap
+    - auto: automatic
+--reasoning [auto|off]
+"""
+        options=inference.parse_help(help_output)
+        choices=inference.selectable(options)
+        self.assertEqual(choices['cache_k'],['','f16','q8_0'])
+        self.assertEqual(choices['cache_v'],['','f16'])
+        self.assertEqual(choices['flash'],['','on','off'])
+        self.assertEqual(choices['lazy'],[''])
+        self.assertNotIn('mmap',choices['mapping'])
+        self.assertNotIn('on',choices['thinking'])
+        with self.assertRaisesRegex(ValueError,'mmap'):
+            inference.check(['server','--load-mode','mmap'],options)
+        with self.assertRaisesRegex(ValueError,'--lazy-mode'):
+            inference.check(['server','--lazy-mode','on'],options)
+
+    def test_inline_errors_and_valid_zero(self):
+        fields=inference.expanded(self.cfg)
+        settings=self.lib.settings()
+        errors=self.runtime.formErrors(fields|dict(port='',context=511,threads=3.5,batch_threads='0',
+            lazy='on',mapping='none',flash='off',micro=513,extra='--port 9000'),
+            settings|dict(top_p='1.1',warnings='10,9,90',endpoint='bad',model=''),False)
+        self.assertEqual(set(errors),{'port','context','threads','batch_threads','lazy','flash','micro',
+                                      'extra','top_p','contextManagement','endpoint','model'})
+        self.assertEqual(self.runtime.formErrors(fields|dict(gpu=0,moe=0,micro=512),
+            settings|dict(temperature='0',top_k='0',presence_penalty='-2',top_p='1'),False),{})
+        for key,value in [('capacity','0'),('capacity','12.5'),('warnings','3,4,101'),('warnings','1,1,2')]:
+            with self.assertRaises(ValueError):
+                inference.context_preferences(settings|{key:value})
+
+    def test_rejection_precedes_persistence_and_worker(self):
+        rt=self.runtime
+        before=rt.profiles()
+        with patch.object(rt.manager,'start') as start, patch.object(rt.manager,'unload') as stop:
+            for bad in [dict(batch=1),dict(batch_threads='-3'),dict(gpu=''),dict(context=512.5),
+                        dict(extra='--port 5000'),dict(generation={'top_k':'1.1'}),
+                        dict(executable=str(self.root/'missing'))]:
+                cfg=self.cfg|bad
+                for op in ('save','load'):
+                    self.assertFalse(rt.action(op,cfg))
+                self.assertFalse(rt.action('preset',dict(operation='create',config=cfg,name='Broken')))
+                self.assertFalse(rt.working)
+                self.assertEqual(before,rt.profiles())
+            with patch('inference.options_for',return_value={}):
+                self.assertFalse(rt.action('load',self.cfg))
+                self.assertEqual(before,rt.profiles())
+            start.assert_not_called()
+            stop.assert_not_called()
+
+    def test_editing_uses_inspected_options_without_spawning(self):
+        cfg=inference.expanded(self.cfg)
+        args=models.command(cfg)
+        # A minimal, version-specific help response for this configuration.
+        options={arg:arg for arg in args if arg.startswith('-')}
+        options.update({'--load-mode':'mmap','--lazy-mode':'on','-fa':'[on|off]',
+                        '--reasoning':'[on|auto]','--cache-type-k':'q4_0','--cache-type-v':'q4_0'})
+        self.runtime.backend_options={'':options}
+        with patch('inference.options_for',side_effect=AssertionError('unexpected executable probe')):
+            self.assertEqual(self.runtime.formErrors(cfg,self.lib.settings(),True),{})
+            errors=self.runtime.formErrors(cfg|dict(cache_v='q8_0'),self.lib.settings(),True)
+            self.assertIn('q8_0',errors['backend'])
+            self.assertEqual(cfg['cache_v'],'q4_0')

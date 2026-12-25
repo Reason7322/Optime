@@ -374,12 +374,7 @@ class Bridge(QObject):
                 if a.get('reasoning','') not in ('','off',*EFFORTS):
                     raise ValueError("Unsupported reasoning effort")
                 inference.generation(a)
-                if 'warnings' in a:
-                    cuts=[int(x) for x in a['warnings'].split(',')]
-                    if len(cuts)!=3 or cuts!=sorted(set(cuts)) or min(cuts)<1 or max(cuts)>100:
-                        raise ValueError("Use three increasing warning percentages")
-                if a.get('capacity') and not 1<=int(a['capacity'])<=10000000:
-                    raise ValueError("Invalid manual capacity")
+                inference.context_preferences(l.settings() | a)
                 if a['endpoint']!=l.settings()['endpoint'] or a['model']!=l.settings()['model']:
                     self.runtime.pause()
                     self.runtime.enabled=False
@@ -417,7 +412,7 @@ class Bridge(QObject):
                     raise ValueError("Choose a model")
                 l.save(model=value.strip())
                 if self.runtime.served and value.strip()!=self.runtime.served and value.strip() not in self.advertised.get(l.settings()['endpoint'],[]):
-                    self.notice.emit("Model selected · it is not running. Load it under Settings → Advanced → Local models.")
+                    self.notice.emit("Model selected · it is not running. Load it under Settings → Advanced → Model.")
             elif self.mid:
                 raise ValueError("Stop the current response first")
             elif op=='removeSource':

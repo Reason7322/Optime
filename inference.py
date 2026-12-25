@@ -18,6 +18,28 @@ SAMPLING = {
 CACHE = ('', 'f32','f16','bf16','f8_e4m3','q8_0','q4_0','q4_1','iq4_nl','q5_0','q5_1')
 
 
+CHOICES = dict(mapping=('--load-mode', ('','mmap','none','auto')),
+               lazy=('--lazy-mode', ('','on','off','auto')),
+               flash=('-fa', ('','on','off','auto')),
+               thinking=('--reasoning', ('','on','off','auto')),
+               cache_k=('--cache-type-k', CACHE), cache_v=('--cache-type-v', CACHE))
+LIMITS = dict(context=(512,1048576),port=(1024,65535),threads=(1,128),moe=(0,256),
+              gpu=(0,999),batch=(1,1048576),micro=(1,1048576))
+NUMBER = re.compile(r'[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?')
+
+
+def context_preferences(values):
+    warnings=values.get('warnings','')
+    if not re.fullmatch(r'[0-9]{1,3}(?: *, *[0-9]{1,3}){2}', warnings):
+        raise ValueError('Enter three warning percentages, e.g. 75,90,95')
+    low,mid,high=map(int,warnings.split(','))
+    if not 1<=low<mid<high<=100:
+        raise ValueError('Warnings must increase from 1 to 100%')
+    capacity=values.get('capacity','')
+    if capacity and (not re.fullmatch('[0-9]+',capacity) or not 1<=int(capacity)<=10000000):
+        raise ValueError('Fallback capacity must be 1–10000000 or blank')
+
+
 def generation(values):
     result = {}
     for key, (cast, low, high, _, _) in SAMPLING.items():
@@ -25,6 +47,8 @@ def generation(values):
         if value == '':
             continue
         try:
+            if not NUMBER.fullmatch(str(value)):
+                raise ValueError
             number = cast(str(value))
             if not low <= number <= high:
                 raise ValueError
@@ -66,24 +90,38 @@ def custom(text):
             yield value
 
 
-def validate(cfg):
-    for key,choices in dict(mapping=('','mmap','none','auto'), lazy=('','on','off','auto'),
-                            flash=('','on','off','auto'), thinking=('','on','off','auto'),
-                            cache_k=CACHE,cache_v=CACHE).items():
+def launch_errors(cfg):
+    """Report all draft problems without changing even one input."""
+    errors={}
+    for key,(low,high) in LIMITS.items():
+        value=cfg.get(key)
+        if type(value) not in (int,float) or not low<=value<=high or int(value)!=value:
+            errors[key]=f"{key.replace('_',' ')} must be a whole number from {low} to {high}"
+    for key,(_,choices) in CHOICES.items():
         if cfg[key] not in choices:
-            raise ValueError(f"Invalid {key}. Choose from {', '.join(choices[1:])} or leave blank")
+            errors[key]=f"Unsupported {key.replace('_',' ')} · {cfg[key]}"
     if cfg['lazy']=='on' and cfg['mapping']=='none':
-        raise ValueError('Lazy loading requires memory mapping')
+        errors['lazy']='Lazy loading requires memory mapping'
     if cfg['flash']=='off' and 'q' in cfg['cache_v']:
-        raise ValueError('Quantized V cache requires Flash Attention')
-    if cfg['micro']>cfg['batch']:
-        raise ValueError('Micro-batch cannot exceed batch size')
+        errors['flash']='Quantized V cache requires Flash Attention'
+    if not {'batch','micro'} & errors.keys() and cfg['micro']>cfg['batch']:
+        errors['micro']='Micro-batch cannot exceed batch size'
     if cfg['batch_threads']!='':
         if not re.fullmatch('[0-9]{1,3}',str(cfg['batch_threads'])) or not 1<=int(cfg['batch_threads'])<=128:
-            raise ValueError('Batch threads must be 1–128 or blank')
+            errors['batch_threads']='Batch threads must be 1–128 or blank'
+    try:
+        list(custom(cfg['extra']))
+    except ValueError as exc:
+        errors['extra']=str(exc)
+    return errors
+
+
+def validate(cfg):
+    errors=launch_errors(cfg)
+    if errors:
+        raise ValueError(next(iter(errors.values())))
     generation(cfg['sampling'])
     generation(cfg.get('generation',{}))
-    list(custom(cfg['extra']))
 
 
 def environment():
@@ -102,25 +140,52 @@ def help_text(path, identity):
     return proc.stdout.decode(errors='replace')
 
 
-def check(args):
-    path = Path(args[0])
+def options_for(executable):
+    path = Path(executable)
     if not path.is_absolute() or not path.is_file() or not os.access(path,os.X_OK):
         raise ValueError(f'Choose an executable llama-server file. Missing or invalid: {path}')
     stat = path.stat()
-    help_output = help_text(str(path),(stat.st_ino,stat.st_mtime_ns,stat.st_size))
+    return parse_help(help_text(str(path),(stat.st_ino,stat.st_mtime_ns,stat.st_size)))
+
+
+@lru_cache(maxsize=8)
+def parse_help(help_output):
     options = {}
     for block in re.split(r'\n(?=-[a-zA-Z-])',help_output):
         aliases = re.match(r'^(-[\w-]+(?:,\s*-[\w-]+)*)',block)
         if aliases:
             for flag in re.split(r',\s*',aliases[1]):
                 options[flag] = block
+    return options
+
+
+def selectable(options):
+    result={}
+    for key,(flag,allowed) in CHOICES.items():
+        block=options.get(flag,'')
+        if key in ('mapping','lazy'):
+            tokens=re.findall(r'^\s*- ([\w+]+):',block,re.M)
+        elif key in ('flash','thinking'):
+            group=re.search(r'\[([a-z|]+)\]',block)
+            tokens=group[1].split('|') if group else []
+        else:
+            tokens=re.findall(r'\b\w+\b',block.split('(default')[0])
+        if not tokens:
+            tokens=re.findall(r'\b\w+\b',block)
+        result[key]=[v for v in allowed if not v or v in tokens]
+    return result
+
+
+def check(args, options=None):
+    if options is None:
+        options=options_for(args[0])
+    choices=selectable(options)
     for i,flag in enumerate(args[1:],1):
-        if not flag.startswith('-') or re.match(r'^-\d',flag):
+        if not flag.startswith('-') or NUMBER.fullmatch(flag):
             continue
         if flag not in options:
             raise ValueError(f'Backend does not advertise {flag}. Clear that option or choose another server.')
-        block = options[flag]
-        if flag in ('--cache-type-k','--cache-type-v','--load-mode','--lazy-mode','-fa','--reasoning'):
-            if not re.search(r'\b'+re.escape(args[i+1])+r'\b',block):
+        for key,(managed,_) in CHOICES.items():
+            if flag==managed and args[i+1] not in choices[key]:
                 raise ValueError(f'Backend does not advertise {flag} {args[i+1]}')
     return args

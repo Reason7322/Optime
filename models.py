@@ -52,12 +52,9 @@ def validate(cfg):
     p=Path(cfg['path'])
     if not p.is_absolute() or p.suffix.lower()!='.gguf' or p.is_symlink() or not p.is_file():
         raise ValueError("Choose an existing GGUF file")
-    for k,lo,hi in [('context',512,1048576),('port',1024,65535),('threads',1,128),('moe',0,256),('gpu',0,999),('batch',1,1048576),('micro',1,1048576)]:
-        if type(cfg[k]) is float and cfg[k].is_integer():
-            cfg[k]=int(cfg[k])
-        if type(cfg[k]) is not int or not lo<=cfg[k]<=hi:
-            raise ValueError(f"{k} must be {lo}–{hi}")
     inference.validate(cfg)
+    for k in inference.LIMITS:
+        cfg[k]=int(cfg[k])  # Qt may send integral doubles.
     return cfg
 
 

@@ -109,8 +109,9 @@ class ModelsPanelTests(unittest.TestCase):
             self.assertEqual(bar.opacity(), 0)
             QTest.mouseRelease(win, Qt.LeftButton, Qt.NoModifier, bottom)
             self.assertTrue(flick.property('atYEnd'))
-            footer = flick.property('contentItem').childItems()[0].childItems()[-1]
-            self.assertEqual(footer.property('title'), 'Diagnostics')
+            form = flick.property('contentItem').childItems()[0]
+            footer = next(c for c in form.childItems() if c.isVisible()).childItems()[-1]
+            self.assertIn('Qwen defaults',[c.property('text') for c in footer.childItems()])
             self.assertGreaterEqual(footer.mapToItem(flick, QPointF()).y(), 0)
             self.assertLessEqual(footer.mapToItem(flick, QPointF(0, footer.height())).y(), flick.height()+1)
         finally:

@@ -73,7 +73,7 @@ class ContextFileTests(unittest.TestCase):
         self.assertNotIn("ignored", text)
         (self.profile / "workspace.json").write_text("{broken")
         broken = ContextFiles(self.profile, home=self.home)
-        self.assertIn("Settings → Advanced → Filesystem access", broken.error)
+        self.assertIn("Settings → Advanced → Permissions", broken.error)
         self.assertEqual(broken.data, dict(roots=[], instructions=[]))
         with self.assertRaises(ValueError):
             broken.startup()

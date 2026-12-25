@@ -107,4 +107,5 @@ def exercise():
 
 
 if __name__ == '__main__':
-    exercise()
+    with patch("inference.check"):
+        exercise()

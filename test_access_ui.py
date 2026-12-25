@@ -66,7 +66,7 @@ def probe(root):
                 panel.open()
                 QTest.qWait(80)
                 panel.setProperty('page',3)
-                item('workspace').click()
+                item('advancedPage').setProperty('tab','workspace')
                 item('enableWeb').click()
                 item('webProvider').setProperty('text',provider)
                 item('saveWorkspace').click()

@@ -66,7 +66,7 @@ class ContextFiles:
                     raise ValueError("Invalid workspace settings file")
                 self.data=self.validate(json.loads(self.config.read_text()))
             except Exception as exc:
-                self.error=f"Check Settings → Advanced → Filesystem access: {exc}"
+                self.error=f"Check Settings → Advanced → Permissions: {exc}"
                 self.data=dict(roots=[],instructions=[])
 
     def validate(self,data):
@@ -129,7 +129,7 @@ class ContextFiles:
                     raise ValueError("Empty file")
                 sections.append(text if profile_only else f"Startup · {path.name}\n{text}")
             except Exception as exc:
-                raise ValueError(f"Cannot load {row['path']} · {exc}. Check Settings → Advanced → Filesystem access.") from exc
+                raise ValueError(f"Cannot load {row['path']} · {exc}. Check Settings → Advanced → Permissions.") from exc
         framed='\n\n'.join(sections)
         if profile_only:
             return framed

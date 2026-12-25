@@ -42,6 +42,7 @@ class Runtime(QObject):
         self.loaded_path=''
         self.pending_path=''
         self.pending_generation={}
+        self.backend_options={}
 
     def is_loaded(self,path):
         return path == (self.loaded_path or self.served)
@@ -80,6 +81,49 @@ class Runtime(QObject):
     @Slot(bool,result='QVariantMap')
     def tuning(self,on):
         return inference.defaults(on)
+
+    backendReady = Signal(str, 'QVariantMap', str)
+
+    @Slot(str)
+    def inspectBackend(self, executable):
+        # Probe only the built-in server or a file explicitly chosen for inspection.
+        def inspect():
+            try:
+                options=inference.options_for(executable or models.SERVER)
+                if '-m' not in options or '--port' not in options:
+                    raise ValueError('This executable does not advertise llama-server options')
+                self.backend_options={executable:options}
+                self.backendReady.emit(executable,inference.selectable(options),'')
+            except (OSError,ValueError) as exc:
+                self.backendReady.emit(executable,{},str(exc))
+        threading.Thread(target=inspect,daemon=True).start()
+
+    @Slot('QVariantMap','QVariantMap',bool,result='QVariantMap')
+    def formErrors(self,cfg,settings,checked):
+        errors={}
+        def check(key,func,*args):
+            try:
+                return func(*args)
+            except (ValueError,OSError) as exc:
+                errors[key]=str(exc)
+        check('endpoint',client.validate,settings['endpoint'])
+        if not settings['model']:
+            errors['model']='Enter a backend model ID'
+        check('contextManagement',inference.context_preferences,settings)
+        for group,values in (('',settings),('server_',cfg['sampling'])):
+            for k in inference.SAMPLING:
+                check(group+k,inference.generation,{k:values.get(k,'')})
+        if not cfg.get('path'):
+            return errors
+        errors.update(inference.launch_errors(cfg))
+        if checked and not errors:
+            args=check('localModels',models.command,cfg)
+            if args:
+                # Editing a field must never execute a binary or block on --help.
+                # Save and load recheck the actual executable independently.
+                options=self.backend_options.get(cfg.get('executable',''),{})
+                check('backend',inference.check,args,options)
+        return errors
 
     @Slot('QVariantMap',result=str)
     def preview(self,cfg):
@@ -122,6 +166,10 @@ class Runtime(QObject):
         current=stored.pop('active','Default')
         presets=stored.pop('presets',None) or {current:stored}
         name=name.strip()
+        if op in ('save','create'):
+            inference.check(models.command(cfg))
+        elif op=='duplicate':
+            inference.check(models.command(presets[current]))
         if op in ('create','duplicate','rename'):
             if not name or len(name)>64 or name in presets:
                 raise ValueError('Enter a unique profile name (1–64 characters)')
