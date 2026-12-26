@@ -365,14 +365,18 @@ Several transfer reports circulated during the offseason window.
         self.assertTrue(hits)
         self.assertIn('debate',hits[0]['text'])
 
-    CS_REPLAY="""Falcons: NiKo takes over as IGL. Qwen verdict on Zonic: keep the coach."""
+    # Synthetic text with overlapping names and unrelated memory keywords.
+    CS_REPLAY="""Falcons training plan: NiKo takes over as IGL.
+The coach Zonic is organizing a new practice schedule.
+Qwen verdict on Zonic: keep the current routine through the tournament.
+"""
 
     def test_cleanup_snapshot_replay(self):
         cs=self.root/'counterstrike2.md'
         cs.write_text('Tournament recap. '*600+'\n'+self.CS_REPLAY)
         self.lib.add_sources(self.pid,[cs])
         cid=0
-        for query in ('Please clean up save #4 and #7', 'Who is on our team?',
+        for query in ('Please clean up save #4 and #7', 'Can you identify our team?',
                       "Help me understand Optime's memory architecture.",
                       'Please delete these two obsolete memory entries.',
                       'Did the whitespace quotation validator work?',
@@ -628,12 +632,12 @@ Several transfer reports circulated during the offseason window.
             self.assertIsNone(documents.select(self.lib.db,self.pid,prompt))
 
     def test_pasted_report_is_a_normal_turn(self):
-        from smoke import FORGE_REPORT
+        from smoke import SAMPLE_REPORT
         self.lib.add_sources(self.pid,[self.file])
         cid,mid,_=self.lib.start(0,self.pid,'Hello')
         self.lib.finish(mid,'Ready','','complete')
-        _,mid,payload=self.lib.start(cid,0,FORGE_REPORT)
-        self.assertTrue(payload['messages'][-1]['content'].startswith(FORGE_REPORT))
+        _,mid,payload=self.lib.start(cid,0,SAMPLE_REPORT)
+        self.assertTrue(payload['messages'][-1]['content'].startswith(SAMPLE_REPORT))
         self.assertFalse(self.lib.rows('select * from analyses where mid=?',mid))
         for text in ('Review complete. Document processing worked.',
                      'Please review the complete document processing pipeline.',
@@ -641,7 +645,7 @@ Several transfer reports circulated during the offseason window.
                      'I finished a full review of Record.md yesterday.',
                      'Read this update. The entire document is ready.',
                      'Documentation: Read the entire Record.md document.',
-                     FORGE_REPORT.replace('Check','Result').replace('\n',' ')):
+                     SAMPLE_REPORT.replace('Check','Result').replace('\n',' ')):
             with self.subTest(text=text[:50]):
                 self.assertIsNone(documents.select(self.lib.db,self.pid,text))
 

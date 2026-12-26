@@ -16,6 +16,7 @@ import models
 class AdvancedTests(unittest.TestCase):
     def setUp(self):
         os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
+        self.enterContext(patch('models.SERVER','/opt/bin/llama-server'))
         self.app=QGuiApplication.instance() or QGuiApplication([])
         tmp=tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

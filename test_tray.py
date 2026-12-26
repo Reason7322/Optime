@@ -107,5 +107,5 @@ def exercise():
 
 
 if __name__ == '__main__':
-    with patch("inference.check"):
+    with patch("inference.check"), patch("models.SERVER",sys.executable):
         exercise()

@@ -271,8 +271,9 @@ class Features(unittest.TestCase):
         self.assertIn('wallRate',result)
         self.assertIn('≈',metrics.display(result)['label'])
 
+    @patch('models.SERVER','/opt/bin/llama-server')
     def test_profile_defaults(self):
-        for file,port,capacity,moe in [(models.SWIFT,8082,393216,23),(models.ORIGINAL,8081,225280,25)]:
+        for file,port,capacity,moe in [((Path('/models')/models.SWIFT),8082,393216,23),((Path('/models')/models.ORIGINAL),8081,225280,25)]:
             cfg=models.profile(file)
             with patch('models.Path.is_file',return_value=True):
                 cmd=models.command(cfg)

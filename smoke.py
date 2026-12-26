@@ -13,9 +13,18 @@ from PySide6.QtTest import QTest
 
 
 # Exact Markdown pasted into the offscreen composer, including hard breaks.
-FORGE_REPORT="""# Example
+SAMPLE_REPORT = """# Field notes
 
-Synthetic project update."""
+### Garden plots
+
+| Variety | Height |
+|---|---|
+| Basil | **12 cm** |
+| Parsley | **9 cm** |
+
+[Plot map](map.png)
+
+""" + "".join(f"### Day {n}\n\n- **Light** · bright\n- Water after sunset.  \nMeasure again tomorrow.\n\n" for n in range(24)) + "End of notes."
 
 
 class Mock(BaseHTTPRequestHandler):
@@ -1656,19 +1665,19 @@ def run(app,win,bridge,root):
             if app.platformName()=="offscreen":
                 win.requestActivate()
                 wait(150)
-                app.clipboard().setText(FORGE_REPORT)
-                assert app.clipboard().text()==FORGE_REPORT
+                app.clipboard().setText(SAMPLE_REPORT)
+                assert app.clipboard().text()==SAMPLE_REPORT
                 composer.forceActiveFocus()
                 assert composer.hasActiveFocus()
                 QTest.keyClick(win,Qt.Key_V,Qt.ControlModifier)
             else:
-                composer.setProperty("text",FORGE_REPORT)
+                composer.setProperty("text",SAMPLE_REPORT)
             wait(150)
             pasted=composer.property("text")
-            assert pasted==FORGE_REPORT,(len(pasted),len(FORGE_REPORT),pasted[:60])
-            assert ordinary_turn(FORGE_REPORT).startswith(FORGE_REPORT)
-            print("PASS · original Forge report, ordinary project turn, no analysis, SHA-256",
-                  hashlib.sha256(FORGE_REPORT.encode()).hexdigest(),flush=True)
+            assert pasted==SAMPLE_REPORT,(len(pasted),len(SAMPLE_REPORT),pasted[:60])
+            assert ordinary_turn(SAMPLE_REPORT).startswith(SAMPLE_REPORT)
+            print("PASS · synthetic Markdown report, ordinary project turn, no analysis, SHA-256",
+                  hashlib.sha256(SAMPLE_REPORT.encode()).hexdigest(),flush=True)
             report=root/"report"
             content="Próba 🌍\r\nExtensionless attachment 581."
             report.write_bytes(content.encode())

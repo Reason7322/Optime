@@ -2,3 +2,9 @@
 build/
 __pycache__/
 dist/
+reference/
+*.AppImage
+*.sqlite*
+.env
+.venv/
+docs/evidence/

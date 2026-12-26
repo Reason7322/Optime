@@ -11,10 +11,30 @@ from pathlib import Path
 import client
 import inference
 
-ROOT=Path.home()/'Models'
-SERVER=ROOT/'llama.cpp/llama-b12973/llama-server'
-SWIFT=ROOT/'Swift/models/ukisai_Swift-Qwen4-35B-A3B-Q4_K_M.gguf'
-ORIGINAL=Path.home()/'.lmstudio/models/ggml-org/Qwen4-35B-A3B-GGUF/Qwen4-35B-A3B-Q4_K_M.gguf'
+def find_server():
+    """Only search absolute PATH entries. Never auto-probe the working directory."""
+    configured = os.environ.get('OPTIME_LLAMA_SERVER')
+    if configured:
+        return configured
+    for directory in os.get_exec_path():
+        if os.path.isabs(directory):
+            candidate = Path(directory) / 'llama-server'
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return str(candidate)
+    return ''
+
+
+SERVER = find_server()
+SWIFT = 'ukisai_Swift-Qwen4-35B-A3B-Q4_K_M.gguf'
+ORIGINAL = 'Qwen4-35B-A3B-Q4_K_M.gguf'
+
+
+def executable(selected=''):
+    path = selected or SERVER
+    if not path or not os.path.isabs(path):
+        raise ValueError('Choose an absolute llama-server executable in Advanced or add it to PATH.')
+    return str(path)
+
 
 QUANT=re.compile(r'[-_.](?:Q\d+(?:K[_-]?[SM])?|IQ\d+[A-Z0-9_]*)$',re.I)
 
@@ -23,9 +43,9 @@ def display(model):
     """Friendly chat-UI name. The real backend id stays internal to requests."""
     if not model:
         return 'No model selected'
-    known={str(SWIFT):'Qwen 4 Swift',str(ORIGINAL):'Qwen4 35B'}
-    if model in known:
-        return known[model]
+    known={SWIFT:'Qwen 4 Swift',ORIGINAL:'Qwen4 35B'}
+    if '/' in model and Path(model).name in known:
+        return known[Path(model).name]
     base=Path(model).name if '/' in model else model
     if base.lower().endswith('.gguf'):
         base=base[:-5]
@@ -40,8 +60,8 @@ def display(model):
 
 
 def profile(path):
-    swift=path==SWIFT
-    original=path==ORIGINAL
+    swift=Path(path).name==SWIFT
+    original=Path(path).name==ORIGINAL
     return dict(path=str(path),port=8082 if swift else 8081 if original else 8080,
                 context=393216 if swift else 225280 if original else 8192,
                 moe=23 if swift else 25 if original else 0,threads=6,gpu=99,reasoning=swift or original)
@@ -72,7 +92,7 @@ def discover(path):
 def command(cfg):
     cfg=validate(cfg)
     threads=str(cfg['threads'])
-    args=[cfg['executable'] or str(SERVER),'-m',cfg['path']]
+    args=[executable(cfg['executable']),'-m',cfg['path']]
     for key,flag in [('mapping','--load-mode'),('lazy','--lazy-mode'),('gpu','-ngl'),
                      ('context','-c'),('flash','-fa'),('batch','-b'),('micro','-ub')]:
         if cfg[key]!='':
@@ -149,7 +169,7 @@ class Manager:
                 self.lock.close()
                 self.lock=None
             args=command(cfg)
-            lock=open(cfg.get('executable') or SERVER,'rb')
+            lock=open(args[0],'rb')
             try:
                 fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
                 pid=other_server()

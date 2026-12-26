@@ -278,7 +278,7 @@ Sheet {
                             Layout.fillWidth: true
                             spacing: win.t.padding
                             Caption { text: win.s.cfg.memory==="on" ? "Automatic memory is on" : "Automatic memory is off"; Layout.fillWidth: true; wrapMode: Text.Wrap }
-                            LabelText { text: "Read your memory summary or ask Qwen to make a correction. Open Advanced for individual records and history." }
+                            LabelText { text: "Read your memory summary or ask Optime to make a correction. Open Advanced for individual records and history." }
                             Btn { objectName: "memory"; text: "View memory summary"; primary: true; onClicked: win.memories.open() }
                         }
                         ColumnLayout {

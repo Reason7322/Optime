@@ -117,7 +117,7 @@ Sheet {
                     visible: !page.summary.sections.length
                     width: parent.width
                     wrapMode: Text.Wrap
-                    text: "Tell Qwen what you’d like it to remember. Your preferences, projects and interests will appear here."
+                    text: "Tell Optime what you’d like it to remember. Your preferences, projects and interests will appear here."
                 }
                 Repeater {
                     model: page.summary.sections
@@ -156,8 +156,8 @@ Sheet {
                 objectName: "summaryPrompt"
                 maximumLineCount: page.compactSummary ? 1 : 3
                 text: page.shortSummary && win.preferences.dirty ? "Save Settings first" :
-                      page.shortSummary && win.s.cfg.memory==="on" ? "Ask Qwen" :
-                      win.s.cfg.memory==="on" ? "Ask Qwen to remember or correct something in a new chat" :
+                      page.shortSummary && win.s.cfg.memory==="on" ? "Ask Optime" :
+                      win.s.cfg.memory==="on" ? "Ask Optime to remember or correct something in a new chat" :
                                                "Turn on automatic memory to ask for changes."
             }
             RowLayout {
@@ -172,7 +172,7 @@ Sheet {
                 Btn {
                     id: sendRequest
                     objectName: "sendMemoryRequest"
-                    text: page.width<400*win.zoom ? "Send" : "Send to Qwen"; primary: true
+                    text: page.width<400*win.zoom ? "Send" : "Send to Optime"; primary: true
                     enabled: !!request.text.trim() && !win.s.busy && !win.s.retry && !win.s.importing &&
                              win.s.cfg.memory==="on" && !win.preferences.dirty
                     onClicked: if (win.requestMemory(request.text,page.scope)) {
@@ -217,7 +217,7 @@ Sheet {
                             width: parent.width
                             Btn {
                                 text: "#"+modelData.id+"  "+modelData.topic+"   ·   "+(modelData.protected ? "protected" : modelData.status)
-                                      +"   ·   "+(modelData.origin==="user" ? "user" : modelData.origin==="model" ? "Qwen" : modelData.origin==="automatic" ? "automatic" : "legacy")
+                                      +"   ·   "+(modelData.origin==="user" ? "user" : modelData.origin==="model" ? "Optime" : modelData.origin==="automatic" ? "automatic" : "legacy")
                                 hint: "Edit memory"; alignLeft: true; Layout.fillWidth: true
                                 onClicked: {page.editing=modelData.topic;topic.text=modelData.topic;fact.text=modelData.fact}
                             }
@@ -225,7 +225,7 @@ Sheet {
                                 text: "History"; typeSize: win.t.size-2*win.zoom
                                 onClicked: win.readText("#"+modelData.id,control.revisions(page.scope,modelData.id).map(
                                     r=>new Date(r.updated*1000).toLocaleString()+" · "+r.status+" · "
-                                      +(r.origin==="user" ? "User" : r.origin==="model" ? "Qwen" : r.origin==="automatic" ? "Automatic" : "Legacy")
+                                      +(r.origin==="user" ? "User" : r.origin==="model" ? "Optime" : r.origin==="automatic" ? "Automatic" : "Legacy")
                                       +(r.detail && r.detail.basis ? " · "+r.detail.basis : "")+"\n"+r.fact).join("\n\n"))
                             }
                             Btn {

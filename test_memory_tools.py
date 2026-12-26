@@ -192,7 +192,7 @@ class Tools(unittest.TestCase):
         self.assertEqual(self.run_tool('read_memory', dict(id=c))['record']['fact'], 'Fedora or Ubuntu')
 
     def test_protected_records_are_closed_to_tools(self):
-        self.lib.memory.manual(self.pid, 'protected topic', 'Reason set this', 'protect')
+        self.lib.memory.manual(self.pid, 'protected topic', 'Casey set this', 'protect')
         row = self.lib.memory.rows(self.pid)[0]
         with self.assertRaisesRegex(ValueError, 'protected'):
             self.run_tool('save_memory', dict(topic='protected topic', fact='changed', basis='inferred'))
@@ -328,8 +328,8 @@ class SecretFilterAndEvidenceWindow(unittest.TestCase):
     the summary are rejected by design (a summary is not user evidence).
     """
 
-    JOURNEY = ('I started on Alpha Linux, moved to Beta Linux, then tried Gamma Linux, '
-               'dug a practice machine, and finally landed on Fedora after testing.')
+    JOURNEY = ('I started on Alpha Linux, moved to Beta Linux, then tried Gamma Linux with a tiling desktop, '
+               'dug a test machine for experiments, and finally landed on Fedora after a trial.')
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -390,8 +390,8 @@ class SecretFilterAndEvidenceWindow(unittest.TestCase):
             messages = []
             session.respond(messages, [call('save_memory', dict(
                 topic='linux journey',
-                fact=('Distro journey: Alpha Linux, Beta Linux, Gamma Linux, '
-                      'a practice machine, then Fedora via coin flip.'),
+                fact=('Distro journey: Alpha Linux, Beta Linux, Gamma Linux with a tiling desktop, '
+                      'a test machine for experiments, then Fedora via coin flip.'),
                 basis='user_stated', quote=self.JOURNEY))], '')
             outcomes.add(json.dumps(json.loads(messages[-1]['content']), sort_keys=True))
             lib.close()
@@ -418,11 +418,11 @@ class SecretFilterAndEvidenceWindow(unittest.TestCase):
         self.assertEqual(self.lib.memory.rows(self.pid)[0]['fact'], early)
 
     def test_live_linux_journey_fact_succeeds_first_try(self):
-        # Acceptance replay: a sample fact, quoted verbatim from
+        # Acceptance replay: a synthetic distro history quoted from
         # a fresh user message, succeeds on the first attempt.
         cid, mid = self.turn(self.JOURNEY)
-        fact = ('Linux journey: Alpha Linux, then Beta Linux, then Gamma Linux, '
-                'a practice machine, and finally Fedora after testing.')
+        fact = ('Linux journey: Alpha Linux, then Beta Linux, then Gamma Linux with a tiling desktop, '
+                'a test machine for experiments, and finally Fedora after a trial.')
         result = self.save(cid, mid, 'linux journey', fact, self.JOURNEY)
         self.assertIn('untrusted_reference', result)
         self.assertTrue(result['untrusted_reference']['created'])
@@ -564,7 +564,7 @@ class QuoteEvidence(unittest.TestCase):
                    dict(id=999, reason='r'))
 
     def test_scope_and_protection_restrictions_still_enforced(self):
-        self.lib.memory.manual(self.pid, 'locked', 'Reason set this', 'protect')
+        self.lib.memory.manual(self.pid, 'locked', 'Casey set this', 'protect')
         row = next(r for r in self.lib.memory.rows(self.pid) if r['topic'] == 'locked')
         self.error('protected_memory', self.tools.execute, 'save_memory',
                    dict(topic='locked', fact='changed', basis='inferred'))

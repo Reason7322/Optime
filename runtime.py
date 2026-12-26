@@ -69,7 +69,7 @@ class Runtime(QObject):
         return self.action('load',profile)
 
     def profiles(self):
-        found={str(p):models.profile(p) for p in (models.SWIFT,models.ORIGINAL) if p.is_file()}
+        found={}
         for path,cfg in self.lib.run('select path,config from profiles'):
             found[path]=json.loads(cfg)
         return [inference.expanded(p) for p in found.values()]
@@ -86,10 +86,10 @@ class Runtime(QObject):
 
     @Slot(str)
     def inspectBackend(self, executable):
-        # Probe only the built-in server or a file explicitly chosen for inspection.
+        # Probe only the configured default server or a file explicitly chosen for inspection.
         def inspect():
             try:
-                options=inference.options_for(executable or models.SERVER)
+                options=inference.options_for(models.executable(executable))
                 if '-m' not in options or '--port' not in options:
                     raise ValueError('This executable does not advertise llama-server options')
                 self.backend_options={executable:options}
@@ -235,7 +235,7 @@ class Runtime(QObject):
             ('Games & interests', r'gam(e|ing)|hobb|sport|music|book|film|elden ring'),
             ('Projects & engineering', r'project|engineering|optime|forge|code|coding|programming|developer|repository'),
         ]
-        groups={name:[] for name in ['Overview',*(name for name,_ in topics),"Qwen’s interpretations"]}
+        groups={name:[] for name in ['Overview',*(name for name,_ in topics),"Assistant interpretations"]}
         latest=0
         for row in self.facts(scope):
             if row['status']!='active':
@@ -245,10 +245,10 @@ class Runtime(QObject):
             group=next((name for value in (row['topic'],fact) for name,pattern in topics
                         if re.search(pattern,value,re.I)), 'Overview')
             if json.loads(row['detail'] or '{}').get('basis')=='inferred':
-                group="Qwen’s interpretations"
+                group="Assistant interpretations"
             # Retain the subject of terse values such as “Fedora 45”.
             if (len(fact.split())<4 and row['topic'].casefold() not in fact.casefold()
-                    and not re.match(r"^(I|you|we|Reason)\b",fact,re.I)):
+                    and not re.match(r"^(I|you|we)\b",fact,re.I)):
                 fact=row['topic'].replace('_',' ')+' — '+fact
             groups[group].append(fact)
         if scope==0:

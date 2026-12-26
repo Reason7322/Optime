@@ -44,7 +44,7 @@ class MessageUiTests(unittest.TestCase):
                 }
             }
         ''', QUrl.fromLocalFile(str(ROOT/'qml/Fixture.qml')))
-        engine.rootContext().setContextProperty('swiftName', models.display(str(models.SWIFT)))
+        engine.rootContext().setContextProperty('swiftName', models.display(str((Path('/models')/models.SWIFT))))
         self.assertTrue(component.isReady(), component.errorString())
         for zoom in (1, 1.65, 2):
             palette = {k: v*zoom if isinstance(v, int) and k != 'line' else v

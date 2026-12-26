@@ -35,8 +35,7 @@ class ConfigAccessTests(unittest.TestCase):
         path = self.config / 'theme.ini'
         path.write_text('color=blue')
         ctx = ContextFiles(self.profile, home=self.home)
-        with self.assertRaises(ValueError):
-            ctx.access(0).read(path)
+        self.assertIsNone(ctx.access(0))
         ctx.save(dict(roots=self.roots, instructions=[]))
         loaded = ContextFiles(self.profile, home=self.home)
         self.ws = loaded.access(0)

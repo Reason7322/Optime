@@ -1,0 +1,6 @@
+#!/bin/sh
+# Capability listing for isolated UI smoke tests. Cannot start a server.
+[ "$#" = 1 ] && [ "$1" = --help ] || exit 1
+for flag in -m --load-mode --lazy-mode -ngl -c -fa -b -ub -np -t -tb --jinja --host --port --cache-type-k --cache-type-v --reasoning --n-cpu-moe -ot --temp --top-k --top-p --min-p --presence-penalty --repeat-penalty; do
+    echo "$flag [on|off|auto] mmap none f16 q4_0"
+done

@@ -119,7 +119,6 @@ def probe(root):
             else:
                 main.QApplication.exit(0)
 
-    models.SWIFT=models.ORIGINAL=root/'absent.gguf'
     main.Bridge=Bridge
     sys.argv=['main.py','--library',str(profile)]
     return main.main()

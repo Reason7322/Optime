@@ -17,6 +17,23 @@ class LoaderTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
 
+    def test_portable_discovery(self):
+        binary = self.root / 'llama-server'
+        binary.touch(mode=0o700)
+        with patch.dict(os.environ, {'PATH':str(self.root)}, clear=True):
+            self.assertEqual(models.find_server(),str(binary))
+            os.environ['OPTIME_LLAMA_SERVER']='/opt/custom'
+            with patch('models.SERVER',models.find_server()):
+                self.assertEqual(models.executable(),'/opt/custom')
+                self.assertEqual(models.executable('/chosen'),'/chosen')
+            del os.environ['OPTIME_LLAMA_SERVER']
+            os.environ['PATH']='.:'
+            self.assertEqual(models.find_server(),'')
+            with patch('models.SERVER',''), self.assertRaisesRegex(ValueError,'PATH'):
+                models.executable()
+            with self.assertRaises(ValueError):
+                models.executable('relative')
+
     def test_real_zombie(self):
         # Expose just our child to the detector, even on a busy machine.
         child = subprocess.Popen([sys.executable, '-I', '-c',
@@ -42,8 +59,8 @@ class LoaderTests(unittest.TestCase):
                 self.assertEqual(bool(models.other_server()), state=='S')
 
     def test_display_names_hide_backend_details(self):
-        self.assertEqual(models.display(str(models.SWIFT)), 'Qwen 4 Swift')
-        self.assertEqual(models.display(str(models.ORIGINAL)), 'Qwen4 35B')
+        self.assertEqual(models.display(str((Path('/models')/models.SWIFT))), 'Qwen 4 Swift')
+        self.assertEqual(models.display(str((Path('/models')/models.ORIGINAL))), 'Qwen4 35B')
         self.assertEqual(models.display('ukisai_Swift-Qwen4-35B-A3B-Q4_K_M.gguf'), 'Qwen4 35B')
         self.assertEqual(models.display('/srv/models/random-weight-Q8_0.gguf'), 'Local model')
         self.assertEqual(models.display('Mock chat'), 'Mock chat')
@@ -55,7 +72,7 @@ class LoaderTests(unittest.TestCase):
             listener.bind(('127.0.0.1',0))
             listener.listen()
             port = listener.getsockname()[1]
-            with (patch('inference.check'),patch('models.SERVER',Path(sys.executable)),patch('models.command'),
+            with (patch('inference.check'),patch('models.SERVER',Path(sys.executable)),patch('models.command',return_value=[sys.executable]),
                   patch('models.available'),patch('models.other_server',return_value=False),
                   patch('models.subprocess.Popen') as spawn):
                 with self.assertRaisesRegex(ValueError, 'port .*in use'):

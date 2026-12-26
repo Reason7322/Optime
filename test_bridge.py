@@ -43,7 +43,7 @@ class Integration(unittest.TestCase):
         summary=runtime.memory_summary(pid)
         self.assertEqual(summary['sections'],[
             dict(title='Linux & hardware',body='desktop — Fedora 45'),
-            dict(title='Qwen’s interpretations',body='May enjoy strategy games')])
+            dict(title='Assistant interpretations',body='May enjoy strategy games')])
         self.assertGreater(summary['updated'],0)
         self.assertEqual(runtime.memory_summary(0)['sections'],[
             dict(title='Preferences & communication',body='I prefer English'),

@@ -73,7 +73,6 @@ def probe(phase, root):
             else:
                 self.exit(0)
 
-    models.SWIFT = models.ORIGINAL = Path(root) / 'absent.gguf'
     main.QApplication = Probe
     sys.argv = ['main.py', '--library', root]
     return main.main()

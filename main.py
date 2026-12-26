@@ -48,7 +48,7 @@ def main():
     app=QApplication([sys.argv[0]])
     # Qt exports applicationName as the StatusNotifierItem Title and Id.
     app.setApplicationName("Optime")
-    app.setApplicationVersion("1.2")
+    app.setApplicationVersion("1.3")
     app.setDesktopFileName("LlmUi")
     app.setApplicationDisplayName("Optime")
     app.setWindowIcon(QIcon(str(ASSETS/"LlmUi.svg")))
@@ -58,9 +58,6 @@ def main():
         QFontDatabase.addApplicationFont(str(path))
     if args.smoke:
         args.smoke.mkdir(mode=0o700,parents=True,exist_ok=False)
-        import models
-        models.SWIFT=args.smoke/"absent-swift.gguf"
-        models.ORIGINAL=args.smoke/"absent-original.gguf"
     directory = args.smoke or args.library or profile_directory()
     try:
         lib=Library(directory)

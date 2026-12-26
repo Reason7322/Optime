@@ -33,12 +33,10 @@ class ContextFileTests(unittest.TestCase):
     def test_defaults_and_validation(self):
         ctx = ContextFiles(self.profile, home=self.home)
         self.assertEqual(ctx.error, "")
-        roots = {r["path"]: r["write"] for r in ctx.data["roots"]}
-        self.assertEqual(roots['/'], False)
-        self.assertEqual(roots[str(self.qwen)], False)
-        self.assertEqual(roots[str(self.qwen / "memory")], True)
-        self.assertEqual(roots[str(self.home / "Projects/Chats")], False)
-        self.assertEqual(ctx.data["instructions"][0]["path"], str(self.qwen / "identity.md"))
+        self.assertEqual(ctx.data,dict(roots=[],instructions=[]))
+        self.assertIsNone(ctx.access(0))
+        self.assertEqual(ctx.startup(),"")
+        self.assertEqual(ctx.prepare(0,"hello","",FakeStore(),True)["refs"],[])
         archive = dict(roots=[dict(path=str(self.home / "Projects/Chats"), write=True)], instructions=[])
         with self.assertRaises(ValueError):
             ctx.validate(archive)
@@ -82,10 +80,16 @@ class ContextFileTests(unittest.TestCase):
         self.assertIn("never re-open them", POLICY)
         self.assertIn("unless asked", POLICY)
 
+    def legacy(self):
+        ctx=ContextFiles(self.profile,home=self.home)
+        ctx.save(dict(roots=[dict(path=str(self.qwen),write=False),
+                             dict(path=str(self.qwen/'memory'),write=True)],instructions=[]))
+        return ContextFiles(self.profile,home=self.home)
+
     def test_access_scopes_and_recall(self):
         notes = self.qwen / "memory"
         (notes / "personal.md").write_text("# Personal\nCasey prefers metric units for recipes.\nUnrelated line.\n")
-        ctx = ContextFiles(self.profile, home=self.home)
+        ctx = self.legacy()
         access = ctx.access(0)
         self.assertIsNotNone(access)
         self.assertIn("Casey prefers metric units for recipes.", access.read(str(notes / "personal.md")))
@@ -101,7 +105,7 @@ class ContextFileTests(unittest.TestCase):
 
     def test_prepare_private_and_disabled(self):
         (self.qwen / "memory" / "personal.md").write_text("# P\nCasey likes tea.\n")
-        ctx = ContextFiles(self.profile, home=self.home)
+        ctx = self.legacy()
         prepared = ctx.prepare(0, "Tell me about tea", "", store=FakeStore(), enabled=True)
         self.assertEqual(prepared["refs"][0]["text"], "Casey likes tea.")
         self.assertIsNotNone(prepared["access"])
@@ -122,7 +126,7 @@ class ContextFileTests(unittest.TestCase):
         # existing safeguard stays in force. Fixture home only.
         notes = self.qwen / "memory"
         (notes / "counterstrike2.md").write_text("# CS2\nFixture roster discussion.\n")
-        ctx = ContextFiles(self.profile, home=self.home)
+        ctx = self.legacy()
         access = ctx.prepare(0, "resume the counterstrike roster chat", "", store=FakeStore(), enabled=True)["access"]
         result = access.execute("read_file", dict(path=str(notes / "counterstrike2.md"), offset=0))
         self.assertIn("Fixture roster discussion.", result["text"])
