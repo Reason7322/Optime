@@ -154,7 +154,8 @@ class Workspace:
                 or path.parts[1:2] in (('dev',), ('sys',), ('proc',))):
             raise ValueError('Hidden or sensitive path')
         if write and (len(root.parts)==1 or path.parts[1] in SYSTEM
-                      or any(path.is_relative_to(p) for p in self.protected) or path.name.lower() in ('agents.md','identity.md')
+                      or any(path.is_relative_to(p) for p in self.protected)
+                      or path.name.lower()=='agents.md' or re.fullmatch(r'about-.+\.md',path.name,re.I)
                       or path.suffix.lower() not in DOCUMENTS | CONFIG):
             raise ValueError('Protected target or unsupported type. '+FORMATS)
 

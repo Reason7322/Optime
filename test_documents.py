@@ -244,7 +244,7 @@ Zonic's team played Mirage and Ancient deciders during the playoff run.
     # Above the small-source threshold, like the real 18KB counterstrike2.md.
     CS_COLLISION="""# Tactical reference
 Scene split: Zonic should never have left Vitality; the press explains how Falcons broke Vitality's streak.
-Qwen verdict on the rebuild: the team needs more practice.
+Qwen verdict on the rebuild: the team needs more practice before the next tournament.
 Karrigan signed in April, won Cologne, was benched after Singapore's 1-3.
 NiKo inherits the structure; m0NESY's individual quality keeps the playoffs alive at the major.
 The variable player budget and the four-hour media day shaped the roster debate.

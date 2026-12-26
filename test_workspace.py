@@ -55,7 +55,7 @@ class WorkspaceTests(unittest.TestCase):
 
     def test_permissions(self):
         for file in (self.base/'x.md',self.root/'x.md',self.locked/'x.md',self.profile,
-                     self.notes/'AGENTS.md',self.notes/'.bashrc',self.notes/'test.sh',
+                     self.notes/'AGENTS.md',self.notes/'ABOUT-CASEY.md',self.notes/'.bashrc',self.notes/'test.sh',
                      self.notes/'auth.txt',self.notes/'../x.md'):
             with self.subTest(file=file),self.assertRaises(ValueError):
                 self.call('write_file',file,text='Forbidden')
