@@ -1,101 +1,274 @@
+> ### This application is 100% vibe coded by GPT Astra 6.3 and my locally running Qwen 4 Swift model. Use it at your own discretion.
+
 # Optime
 
-Optime is a Linux desktop app for chatting with local language models. Keep conversations and documents together in projects, give each project its own instructions, and review what the assistant remembers. Run a GGUF model with llama.cpp or connect to a server already running on your computer.
+Optime is a Linux desktop application for chatting with locally running language models.
 
-[Download v1.3](https://github.com/Reason7322/Optime/releases/tag/v1.3) · [First chat](#first-chat) · [Privacy](#privacy-and-permissions) · [Development](#development)
+It provides a chat interface with project workspaces, document support, persistent memory, model management, and optional filesystem and web access.
 
-![A sample astronomy project with recent conversations, project instructions and a Markdown source](docs/overview.png)
+Optime works with GGUF models through [llama.cpp](https://github.com/ggml-org/llama.cpp). You can launch models directly from the application or connect to a compatible server already running on your computer.
 
-## Install on Linux
+**Latest release: [Optime v1.3](https://github.com/Reason7322/Optime/releases/tag/v1.3)**
 
-The x86-64 AppImage bundles Python, PySide6 and Qt Quick. It was built on Fedora 45. You need a compatible glibc, graphics stack and Wayland or X11 desktop. Older distributions may lack required libraries. **Model weights and llama-server are separate downloads.** Use a trusted build of [llama.cpp](https://github.com/ggml-org/llama.cpp) suitable for your hardware and a GGUF you have permission to use.
+![Optime desktop interface](docs/overview.png)
 
-Download both files from the same release into one folder. Open a terminal there and run
+## Features
 
-```sh
-sha256sum -c Optime-x86_64.AppImage.sha256 &&
-chmod +x Optime-x86_64.AppImage &&
+### Conversations and projects
+
+- Create and organize conversations in a desktop chat interface.
+- Group conversations into separate projects.
+- Give each project its own instructions and source documents.
+- Search, rename, export, and delete conversations.
+- Edit or retry messages to create alternative conversation branches.
+- Import compatible Codex JSONL conversations.
+- Attach text documents directly to messages.
+
+### Memory
+
+Optime includes a persistent memory system for local language models.
+
+- Automatically maintain memories using the currently configured model.
+- Keep global and project-specific memories.
+- Inspect, edit, protect, and delete saved memories.
+- Review previous memory revisions.
+- Disable automatic memory processing when desired.
+- Use `[private]` in a message to suppress memory retrieval and maintenance for that turn.
+
+Memory is stored locally. Its accuracy depends on the model, and sensitive information may still be retained in conversations, attachments, logs, or backups.
+
+### Local model management
+
+Optime supports locally stored GGUF models and compatible llama.cpp servers.
+
+- Add individual GGUF files or model directories.
+- Load and unload models directly from the interface.
+- Configure context size, GPU offloading, cache formats, sampling, and other supported inference settings.
+- Select reasoning effort when supported by the model and backend.
+- Create named model presets.
+- Monitor token generation and performance information.
+- Inspect supported backend options before loading a model.
+- Connect to an existing local server without restarting or taking ownership of it.
+
+The available settings depend on the llama.cpp version and model being used.
+
+![Optime Advanced model settings](docs/unified.png)
+
+### Documents and workspace access
+
+Optime can use documents and files as context for conversations.
+
+- Add text, Markdown, and supported code files to projects.
+- Ask questions about stored documents.
+- Analyze longer documents in sections.
+- Attach files to individual conversations.
+- Configure startup instructions for particular workflows.
+- Grant specific folders read or write access for model tools.
+- Review supported text-file modifications and stored file revisions.
+
+Filesystem access is optional and controlled through the application's permissions settings.
+
+### Desktop integration
+
+- Native Linux desktop application built with Python, PySide6, and Qt Quick.
+- Supports Wayland and X11.
+- Customizable appearance and interface scaling.
+- System tray integration with model management and window controls.
+- Keyboard shortcuts for common conversation actions.
+- Local conversation storage and backups.
+- No account required.
+
+## Download and launch
+
+Optime is distributed as an **x86-64 Linux AppImage**.
+
+Download the latest release:
+
+**[Optime v1.3 — GitHub Releases](https://github.com/Reason7322/Optime/releases/tag/v1.3)**
+
+Download `Optime-x86_64.AppImage` and make it executable:
+
+```zsh
+cd ~/Downloads
+chmod +x Optime-x86_64.AppImage
 ./Optime-x86_64.AppImage
 ```
 
-If FUSE is unavailable, try `./Optime-x86_64.AppImage --appimage-extract-and-run`. To try Optime without opening an existing library, pass `--library "$HOME/Optime-Trial"` with a new directory.
+The AppImage bundles Python, PySide6, Qt Quick, and the required application components.
 
-**Upgrading from v1.2 or earlier?** Back up your library before opening it. Older libraries upgrade automatically. Review **Settings → Advanced → Permissions**. Explicitly saved grants are retained, including any broad grants. New profiles start empty. If you relied on implicit folders, startup instructions or automatic model discovery, select those files again. Saved model profiles remain available. Set a default server or choose one per model.
+**Optime does not include language models or llama-server.** These must be obtained separately.
 
-## First chat
+The AppImage was built on Fedora 45. Other Linux distributions may work, provided their system libraries and graphics environment are compatible. Older distributions may lack required libraries.
 
-### Start a model from Optime
+If your system cannot launch the AppImage through FUSE, try:
 
-1. Open **Settings → Advanced → Model**. Choose **Add GGUF** or **Add folder**, then select a model. Start with a modest context size.
-2. Open **Connection**. Optime uses the executable saved for the selected profile, then `OPTIME_LLAMA_SERVER`, then the first executable named `llama-server` in an absolute directory on `PATH`. To override discovery, choose a trusted executable and click **Check support**. This runs the program with `--help`.
-3. Review **Performance** and **Generation**. Clear optional settings your backend does not advertise. Under **Profiles**, save named presets for different workloads. **Load** starts the selected model. Switching presets does not restart a running server.
-4. Start a chat. Enter sends, Shift+Enter adds a line, and Ctrl+. stops generation. Unload the current model before loading another.
+```zsh
+./Optime-x86_64.AppImage --appimage-extract-and-run
+```
 
-For a custom installation, launch with an absolute path
+### Verify your download
 
-```sh
+The release includes `Optime-x86_64.AppImage.sha256`.
+
+Download it into the same directory as the AppImage and run:
+
+```zsh
+sha256sum -c Optime-x86_64.AppImage.sha256
+```
+
+The checksum verifies that the file matches the published digest. It does not independently establish the trustworthiness of the publisher.
+
+## Getting started
+
+Optime requires a local language model and a compatible inference server.
+
+There are two ways to get started.
+
+### Option 1: Load a GGUF model from Optime
+
+1. Download a compatible GGUF model.
+2. Obtain a trusted `llama-server` executable from [llama.cpp](https://github.com/ggml-org/llama.cpp).
+3. Open Optime and navigate to **Settings → Advanced → Model**.
+4. Choose **Add GGUF** or **Add folder** to register your model.
+5. Under **Connection**, select your `llama-server` executable and use **Check support**.
+6. Review the model's performance settings and select **Load**.
+7. Create a conversation and start chatting.
+
+Optime manages the server process when launching a model this way.
+
+The model must fit your available system resources. Performance depends on your CPU, GPU, RAM, model size, quantization, and selected context length.
+
+### Option 2: Connect to an existing server
+
+If you already run a compatible local inference server, you can connect Optime to it.
+
+1. Open **Settings → Advanced → Connection**.
+2. Enter the server's local API address, for example `http://127.0.0.1:8080/v1`.
+3. Discover or enter the model identifier.
+4. Connect and start chatting.
+
+Optime does not stop or unload servers started independently of the application.
+
+### Custom llama-server executable
+
+Optime can find the backend through a configured model profile, the `OPTIME_LLAMA_SERVER` environment variable, or your system's `PATH`.
+
+For example:
+
+```zsh
 OPTIME_LLAMA_SERVER="$HOME/bin/llama-server" ./Optime-x86_64.AppImage
 ```
 
-![Advanced model settings with a disposable example profile](docs/unified.png)
-
-### Connect to a running server
-
-In **Advanced → Connection**, enter a loopback HTTP API base such as `http://127.0.0.1:8080/v1`. Choose **Discover models**, select or enter the model ID, then connect. The server must support the OpenAI-style endpoints used by Optime. Only connect to a server you trust with your prompts. Optime never unloads an independently started server.
-
-## Working with Optime
-
-| Task | How it works |
-| --- | --- |
-| Organize chats | Use Ctrl+N for a new conversation, Ctrl+K to search, and Ctrl+B to toggle the sidebar. Editing or retrying creates a branch. Move, export or delete a chat from its menu. |
-| Work on a project | Create a project and set its instructions. Add text, Markdown or supported code files under **Sources**. Optime saves a copy. Editing the original does not update that copy. |
-| Read a document | Ask a specific question for relevant excerpts. To request full coverage, try “Read the entire document Orbit notes.md.” Long documents are processed in sections. Resume a paused analysis before sending another message. |
-| Attach files | Drag text files into the conversation or use **+ → Attach file**. Up to ten files, 1 MiB each and 2 MiB total per message. Attachments are stored with the chat. |
-| Manage memory | Open **Settings → Memory** to inspect global or project facts, protect a correction, review revisions or delete a fact. Idle title generation and memory processing use the configured model. |
-| Tune inference | Adjust context, offload, cache, sampling and reasoning in **Advanced**. Blank overrides inherit defaults. Inspect the launch command and local logs in **Diagnostics**. |
-| Use the desktop | Adjust the theme and zoom under **Appearance**. Closing the window can leave Optime and its model in the tray. Use **Quit Optime** to exit. Without a tray host, closing exits normally. |
+You can also select the executable through the graphical interface.
 
 ## Privacy and permissions
 
-Optime requires no account and includes no telemetry. Inference connections are limited to loopback. The server receives the prompt and relevant context, including selected files, instructions and memory. A local server can itself forward data elsewhere.
+Optime is designed primarily for local use. It requires no online account and includes no telemetry.
 
-- **Files** are opt-in. Under **Advanced → Permissions**, grant only dedicated folders you trust. Read access can expose file contents to the model. Write access permits supported text changes, including some changes without a separate prompt. Review configuration edits carefully. Revisions for edits are stored in `file-revisions/`. Project sources and attachments do not grant directory access.
-- **Startup files** are included automatically when configured. Preview them before chatting. Untrusted instructions in documents or tool results can influence model behavior.
-- **Web access** starts off. Enable it for public page requests. Search also requires a SearXNG JSON endpoint ending in `/search` over public HTTPS or local loopback HTTP. Review outgoing URLs and queries. **Allow all in this chat** lasts until revoked or the app closes. External services can see requests.
-- **Memory** can be disabled. Use `[private]` to suppress memory retrieval and maintenance for a turn. Chat history, attachments, logs and backups can still retain the content. Secret detection is imperfect.
-- **Storage** is local and unencrypted. The default profile is `$XDG_DATA_HOME/LlmUi`, normally `~/.local/share/LlmUi`. The legacy name preserves library and desktop compatibility. Keep exported prompts, request metadata and backups private.
+Conversations, project documents, memory, and application data are stored on your computer.
 
-Use **Library & backups** for a consistent SQLite snapshot. Preserve custom themes and workspace settings separately. Restore only trusted backups into an empty library and verify the result before retiring the original. Conversation exports use JSON. Import supports Codex JSONL transcripts, including gzip and Zstandard compression.
+### Filesystem access
 
-## Limitations
+New profiles start without filesystem grants.
 
-Optime runs one generation at a time. Tool calling, reasoning, token counts and timing information depend on the backend and model. Memory estimates cannot guarantee a successful load. Another running llama-server can block managed startup. Connect to it instead if appropriate. Crash recovery may require checking for an existing server. Document analysis accepts text, with no built-in PDF extraction or OCR. Review answers and generated edits before relying on them.
+You can explicitly authorize directories under **Settings → Advanced → Permissions**.
 
-## Development
+Read access allows the model to retrieve information from authorized files. Write access permits supported file modifications, including some changes that do not require a separate confirmation.
 
-Use the [v1.3 source](https://github.com/Reason7322/Optime/tree/v1.3) for the matching release. The reference environment is Fedora 45 x86-64 with Python 3.15, PySide6 and Shiboken6 6.12, Qt Quick Controls Basic, Qt Quick Dialogs, Qt SVG and Qt Test. Wayland integration requires the Qt Wayland plugins. From the repository root, run
+**Only grant access to directories you trust.** Review the permissions carefully, especially when working with unfamiliar models or documents.
 
-```sh
-mkdir -p build
-python3 -B main.py --library "$PWD/build/trial"
-QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software python3 -B -m unittest discover
+### Internet access
+
+Web access is disabled by default.
+
+When enabled, Optime can retrieve public pages and use a configured SearXNG search endpoint. Requests to external websites disclose the relevant URLs and queries to those services.
+
+### Local storage
+
+Application data is stored locally without built-in encryption.
+
+The default data directory is normally:
+
+`~/.local/share/LlmUi`
+
+The older directory name is retained for compatibility with existing Optime installations.
+
+**Important:** Locally running inference does not automatically make every part of a workflow private. A separately configured server may forward data elsewhere, and enabling web tools sends requests to external services.
+
+### Backups
+
+Optime includes library backup and restore functionality.
+
+Back up your library before major upgrades or potentially destructive operations. Keep backups and exported conversations in a secure location.
+
+## Important limitations
+
+- Optime processes one model generation at a time.
+- Model compatibility and available inference settings depend on the selected backend.
+- Token counts, timing information, and reasoning support may vary between models.
+- Document analysis currently supports text, without built-in PDF extraction or OCR.
+- Memory maintenance can make mistakes.
+- Filesystem tools can modify authorized files.
+- An already running llama-server may conflict with starting another managed instance.
+- Application data is not encrypted by Optime.
+
+This is a personal project. Review generated content and file modifications before relying on them.
+
+## Upgrading from older versions
+
+Optime v1.3 changes how model configuration, filesystem permissions, and startup context are managed.
+
+If upgrading from v1.2 or earlier:
+
+1. Back up your existing library.
+2. Launch the new AppImage.
+3. Review **Settings → Advanced → Permissions**.
+4. Reconfigure any previously implicit startup files or model discovery settings.
+5. Select a default `llama-server` executable if needed.
+
+Existing explicitly saved filesystem grants are retained, including broad grants. Review them after upgrading.
+
+Older libraries are upgraded automatically when opened by a compatible newer version.
+
+## Building from source
+
+Optime is written in Python and uses PySide6 with Qt Quick.
+
+The v1.3 release was developed and packaged using Fedora 45 x86-64, Python 3.15, and PySide6 6.12.
+
+The repository includes application source code, QML interface components, tests, and packaging scripts.
+
+To run Optime from source in a suitable environment:
+
+```zsh
+python3 -B main.py
 ```
 
-Tests use disposable data and loopback HTTP fixtures. The Fedora packaging script expects the distribution's Python and Qt directory layout, Bash, RPM, rsync, coreutils and a compatible Type 2 x86-64 appimagetool with bundled mksquashfs and desktop-file-validate. It checks the tool digest before extraction. For another trusted tool build, set `APPIMAGETOOL_SHA256` to an independently verified digest.
+To execute the included test suite:
 
-```sh
-APPIMAGETOOL=/absolute/path/to/appimagetool-x86_64.AppImage bash packaging/build.sh
+```zsh
 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
-  OPTIME_LLAMA_SERVER="$PWD/packaging/mock-server" \
-  dist/Optime-x86_64.AppImage --appimage-extract-and-run --smoke "$PWD/build/smoke-$$"
+python3 -B -m unittest discover
 ```
 
-The smoke fixture advertises sample capabilities and cannot run inference. Screenshots above come from disposable test data. Report bugs with the Optime version, distribution, desktop session and reproduction steps. Remove personal data from logs and screenshots.
+Building the AppImage requires additional packaging tools and compatible Fedora system libraries. The packaging process is defined in `packaging/build.sh`.
 
-### AI-assisted development
+The included smoke-test backend is intended for application testing and cannot perform actual language-model inference.
 
-Reason develops Optime with substantial assistance from OpenAI Codex and Qwen for implementation, debugging, testing and documentation. Reason directs the project and makes final acceptance and release decisions.
+## Additional information
 
-## License
+- **Current version:** 1.3
+- **Platform:** Linux x86-64
+- **GUI:** Python / PySide6 / Qt Quick
+- **Inference backend:** llama.cpp / compatible local API
+- **Model format:** GGUF
+- **Storage:** Local SQLite-based application library
+- **License:** MIT
 
-Optime's own code is available under the [MIT License](LICENSE). [IBM Plex](fonts/README.md) is distributed under the SIL Open Font License 1.1. Third-party components retain their own licenses. Extract the AppImage with `--appimage-extract` to inspect the package inventory and notices in `squashfs-root/usr/share/licenses/`.
+Optime is a personal open-source project developed with AI-assisted coding tools, primarily for my own Linux desktop workflow.
+
+The source code, documentation, tests, and packaging scripts are included in this repository.
+
+Optime is provided as-is, without any warranty. Third-party dependencies and bundled IBM Plex fonts retain their respective licenses.
+
+See [LICENSE](LICENSE) for the application's MIT License and [fonts/README.md](fonts/README.md) for font licensing information.
