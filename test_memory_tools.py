@@ -144,6 +144,25 @@ class Tools(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.run_tool('save_memory', dict(topic='x', fact='y', basis='guess'))
 
+    def test_long_technical_facts_save(self):
+        for topic, fact in [
+                ('commit', 'Commit d32daab5a07a9436edecc7091d3d66d1228336ba'),
+                ('path', 'Sources in /opt/projects/notification_manager/integration/tests'),
+                ('url', 'Docs at https://example.org/projects/notification_manager/integration/tests')]:
+            with self.subTest(topic=topic):
+                saved = self.run_tool('save_memory', dict(topic=topic, fact=fact, basis='inferred'))
+                record = self.run_tool('read_memory', dict(id=saved['id']))
+                self.assertEqual(record['record']['fact'], fact)
+
+    def test_sensitive_facts_keep_error_code(self):
+        for fact in ['password=hunter2', 'api_key=abc123', 'token: abc123',
+                     'sk-abcdef123456', 'Bearer abc123', 'do not remember this']:
+            with self.subTest(fact=fact):
+                with self.assertRaises(memory.MemoryToolError) as ctx:
+                    self.run_tool('save_memory', dict(topic='test', fact=fact, basis='inferred'))
+                self.assertEqual(ctx.exception.code, 'sensitive_content')
+        self.assertEqual(self.run_tool('list_memories', dict())['total'], 0)
+
     def test_sensitive_and_malformed_writes_are_rejected(self):
         for arguments in [dict(topic='cred', fact='api_key sk-123456789012', basis='inferred'),
                           dict(topic='x', fact='do not remember this', basis='inferred'),
