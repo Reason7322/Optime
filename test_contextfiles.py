@@ -25,8 +25,8 @@ class ContextFileTests(unittest.TestCase):
         (self.qwen / "identity.md").write_text("# About\n## Identity\nFixture identity.\n")
 
     def test_select_sections(self):
-        text = "# Other\nignored\n## Who Casey is\nCasey lives in Canada.\n## Next\nignored too\n"
-        self.assertEqual(select_sections(text), "## Who Casey is\nCasey lives in Canada.")
+        text = "# Other\nignored\n## Identity\nSynthetic fixture identity.\n## Next\nignored too\n"
+        self.assertEqual(select_sections(text), "## Identity\nSynthetic fixture identity.")
         with self.assertRaises(ValueError):
             select_sections("# Nothing relevant\nbody\n")
 
